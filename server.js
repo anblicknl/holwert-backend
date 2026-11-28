@@ -10064,18 +10064,72 @@ function containerLabelNl(label) {
   return 'container';
 }
 
-function afvalReminderBody(parts) {
+function afvalReminderBody(parts, weatherFlags) {
   const text = (parts || []).join(' ');
+  let body = 'Zet het op tijd klaar aan de straat.';
   if (/container/i.test(text) && /oud papier/i.test(text)) {
-    return 'Zet de container en het oud papier op tijd klaar aan de straat.';
+    body = 'Zet de container en het oud papier op tijd klaar aan de straat.';
+  } else if (/container/i.test(text)) {
+    body = 'Zet de container op tijd klaar aan de straat.';
+  } else if (/oud papier/i.test(text)) {
+    body = 'Zet het oud papier op tijd klaar aan de straat.';
   }
-  if (/container/i.test(text)) {
-    return 'Zet de container op tijd klaar aan de straat.';
+
+  // Zelfde logica als in-app tips (weer + afval): regen↔oud papier, wind↔containers.
+  const notes = [];
+  const hasContainer = /container/i.test(text);
+  const hasOud = /oud papier/i.test(text);
+  if (hasContainer && weatherFlags?.strongWind) {
+    notes.push('Let op: harde wind verwacht — zet de container stevig vast');
   }
-  if (/oud papier/i.test(text)) {
-    return 'Zet het oud papier op tijd klaar aan de straat.';
+  if (hasOud && weatherFlags?.rain) {
+    notes.push('Let op: regen verwacht — kijk goed wanneer je het oud papier buiten zet');
   }
-  return 'Zet het op tijd klaar aan de straat.';
+  if (notes.length) {
+    body = `${body} ${notes.join('. ')}.`;
+  }
+  return body;
+}
+
+/** Weerflags voor een Amsterdam-kalenderdag (OpenWeather 3-uurs forecast). */
+async function fetchAfvalWeatherFlagsForDate(dateStr) {
+  const empty = { rain: false, strongWind: false };
+  try {
+    const apiKey = process.env.OPENWEATHER_API_KEY;
+    if (!apiKey || !dateStr) return empty;
+
+    const url = `https://api.openweathermap.org/data/2.5/forecast?lat=${HOLWERT_LAT}&lon=${HOLWERT_LON}&units=metric&lang=nl&appid=${apiKey}`;
+    const response = await axios.get(url, { timeout: 10000 });
+    const list = response.data?.list || [];
+
+    const RAIN_ICON_PREFIXES = new Set(['09', '10', '11']);
+    const RAIN_POP_THRESHOLD = 40;
+    const STRONG_WIND_KMH = 50;
+    let rain = false;
+    let strongWind = false;
+
+    for (const item of list) {
+      const day = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Europe/Amsterdam',
+      }).format(new Date((item.dt || 0) * 1000));
+      if (day !== dateStr) continue;
+
+      const icon = String(item.weather?.[0]?.icon || '').slice(0, 2);
+      const popPct = item.pop != null ? Math.round(item.pop * 100) : 0;
+      if (RAIN_ICON_PREFIXES.has(icon) || popPct >= RAIN_POP_THRESHOLD) {
+        rain = true;
+      }
+      const windKmh = (item.wind?.speed ?? 0) * 3.6;
+      if (windKmh >= STRONG_WIND_KMH) {
+        strongWind = true;
+      }
+    }
+
+    return { rain, strongWind };
+  } catch (e) {
+    console.warn('[afval-reminders] weerflags ophalen mislukt:', e.message);
+    return empty;
+  }
 }
 
 async function loadAfvalkalenderConfig() {
@@ -10093,7 +10147,7 @@ async function loadAfvalkalenderConfig() {
   return config || getDefaultAfvalkalenderConfig();
 }
 
-function buildTomorrowAfvalReminder(config) {
+async function buildTomorrowAfvalReminder(config, weatherFlags) {
   const tomorrowStr = amsterdamTomorrowStr();
   const hasOud = isOudPapierOnDate(config, tomorrowStr);
   const container = getContainerOnDate(config, tomorrowStr);
@@ -10103,14 +10157,23 @@ function buildTomorrowAfvalReminder(config) {
   if (hasOud) parts.push('oud papier');
   if (container) parts.push(containerLabelNl(container.label));
 
+  const flags =
+    weatherFlags ||
+    (await fetchAfvalWeatherFlagsForDate(tomorrowStr).catch(() => ({
+      rain: false,
+      strongWind: false,
+    })));
+
   const subject = parts.join(' en ');
   return {
     title: `Morgen ${subject}`,
-    body: afvalReminderBody(parts),
+    body: afvalReminderBody(parts, flags),
     data: {
       type: 'practical',
       screen: 'praktisch',
       target_date: tomorrowStr,
+      weather_rain: !!flags.rain,
+      weather_strong_wind: !!flags.strongWind,
     },
   };
 }
@@ -10275,6 +10338,13 @@ async function sendPracticalReminderToSubscribers(config) {
     return { success: true, sent: 0 };
   }
 
+  const weatherFlags = await fetchAfvalWeatherFlagsForDate(tomorrowStr);
+  console.log(
+    '[afval-reminders] weerflags voor',
+    tomorrowStr,
+    JSON.stringify(weatherFlags),
+  );
+
   const result = await executeQuery(
     `SELECT pt.id, pt.user_id, pt.token, pt.notification_preferences
      FROM push_tokens pt
@@ -10293,11 +10363,13 @@ async function sendPracticalReminderToSubscribers(config) {
 
     const notification = {
       title: `Morgen ${parts.join(' en ')}`,
-      body: afvalReminderBody(parts),
+      body: afvalReminderBody(parts, weatherFlags),
       data: {
         type: 'practical',
         screen: 'praktisch',
         target_date: tomorrowStr,
+        weather_rain: !!weatherFlags.rain,
+        weather_strong_wind: !!weatherFlags.strongWind,
       },
     };
 
@@ -10354,12 +10426,13 @@ async function runAfvalReminderJob(options = {}) {
       fromCron,
     };
   }
-  const sampleNotification = buildTomorrowAfvalReminder(config);
+  const sampleNotification = await buildTomorrowAfvalReminder(config);
   if (!force && (await alreadySentPracticalReminderForTarget(tomorrowStr))) {
     return {
       skipped: true,
       reason: 'already_sent',
       title: sampleNotification?.title ?? null,
+      body: sampleNotification?.body ?? null,
       tomorrow: tomorrowStr,
       hour,
       fromCron,
@@ -10369,6 +10442,7 @@ async function runAfvalReminderJob(options = {}) {
   return {
     skipped: false,
     title: sampleNotification?.title ?? null,
+    body: sampleNotification?.body ?? null,
     tomorrow: tomorrowStr,
     hour,
     fromCron,
