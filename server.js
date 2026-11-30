@@ -1450,6 +1450,8 @@ app.get('/api/weather/forecast', async (req, res) => {
       icon: h.weather?.[0]?.icon ?? '01d',
       description: h.weather?.[0]?.description ?? '',
       pop: h.pop != null ? Math.round(h.pop * 100) : null,
+      wind_speed: ((h.wind?.speed ?? 0) * 3.6),
+      wind_gust: h.wind?.gust != null ? h.wind.gust * 3.6 : null,
     }));
 
     const dailyMap = new Map();
@@ -10064,6 +10066,61 @@ function containerLabelNl(label) {
   return 'container';
 }
 
+function emptyAfvalWeatherFlags() {
+  return {
+    rain: false,
+    thunderstorm: false,
+    snowOrIce: false,
+    strongWind: false,
+    frost: false,
+    rainMorning: false,
+    rainEvening: false,
+  };
+}
+
+function amsterdamHourFromUnix(ts) {
+  return parseInt(
+    new Intl.DateTimeFormat('nl-NL', {
+      timeZone: 'Europe/Amsterdam',
+      hour: 'numeric',
+      hour12: false,
+    }).format(new Date((ts || 0) * 1000)),
+    10
+  );
+}
+
+function afvalReminderWeatherNotes(parts, weatherFlags) {
+  const flags = weatherFlags || emptyAfvalWeatherFlags();
+  const text = (parts || []).join(' ');
+  const hasContainer = /container/i.test(text);
+  const hasOud = /oud papier/i.test(text);
+  const notes = [];
+
+  if (hasContainer && flags.strongWind) {
+    notes.push('Let op: harde wind of windstoten verwacht — zet de container stevig vast');
+  }
+
+  if (hasOud) {
+    if (flags.snowOrIce) {
+      notes.push('Let op: sneeuw of gladheid — houd oud papier droog');
+    } else if (flags.thunderstorm) {
+      notes.push('Let op: onweer/regen verwacht — kijk goed wanneer je het oud papier buiten zet');
+    } else if (flags.rain) {
+      if (flags.rainMorning && !flags.rainEvening) {
+        notes.push("Let op: vooral 's ochtends regen — zet oud papier liever later buiten");
+      } else if (flags.rainEvening && !flags.rainMorning) {
+        notes.push('Let op: later op de dag regen — zet oud papier eerder buiten');
+      } else {
+        notes.push('Let op: regen verwacht — kijk goed wanneer je het oud papier buiten zet');
+      }
+    } else if (flags.frost) {
+      notes.push('Let op: vorst — nat papier kan vastvriezen');
+    }
+  }
+
+  return notes.slice(0, 2);
+}
+
 function afvalReminderBody(parts, weatherFlags) {
   const text = (parts || []).join(' ');
   let body = 'Zet het op tijd klaar aan de straat.';
@@ -10075,16 +10132,7 @@ function afvalReminderBody(parts, weatherFlags) {
     body = 'Zet het oud papier op tijd klaar aan de straat.';
   }
 
-  // Zelfde logica als in-app tips (weer + afval): regen↔oud papier, wind↔containers.
-  const notes = [];
-  const hasContainer = /container/i.test(text);
-  const hasOud = /oud papier/i.test(text);
-  if (hasContainer && weatherFlags?.strongWind) {
-    notes.push('Let op: harde wind verwacht — zet de container stevig vast');
-  }
-  if (hasOud && weatherFlags?.rain) {
-    notes.push('Let op: regen verwacht — kijk goed wanneer je het oud papier buiten zet');
-  }
+  const notes = afvalReminderWeatherNotes(parts, weatherFlags);
   if (notes.length) {
     body = `${body} ${notes.join('. ')}.`;
   }
@@ -10093,7 +10141,7 @@ function afvalReminderBody(parts, weatherFlags) {
 
 /** Weerflags voor een Amsterdam-kalenderdag (OpenWeather 3-uurs forecast). */
 async function fetchAfvalWeatherFlagsForDate(dateStr) {
-  const empty = { rain: false, strongWind: false };
+  const empty = emptyAfvalWeatherFlags();
   try {
     const apiKey = process.env.OPENWEATHER_API_KEY;
     if (!apiKey || !dateStr) return empty;
@@ -10102,11 +10150,14 @@ async function fetchAfvalWeatherFlagsForDate(dateStr) {
     const response = await axios.get(url, { timeout: 10000 });
     const list = response.data?.list || [];
 
-    const RAIN_ICON_PREFIXES = new Set(['09', '10', '11']);
+    const RAIN_ICON_PREFIXES = new Set(['09', '10']);
+    const THUNDER_ICON = '11';
+    const SNOW_ICON = '13';
     const RAIN_POP_THRESHOLD = 40;
     const STRONG_WIND_KMH = 50;
-    let rain = false;
-    let strongWind = false;
+    const STRONG_GUST_KMH = 60;
+
+    const flags = emptyAfvalWeatherFlags();
 
     for (const item of list) {
       const day = new Intl.DateTimeFormat('en-CA', {
@@ -10115,17 +10166,36 @@ async function fetchAfvalWeatherFlagsForDate(dateStr) {
       if (day !== dateStr) continue;
 
       const icon = String(item.weather?.[0]?.icon || '').slice(0, 2);
+      const desc = String(item.weather?.[0]?.description || '').toLowerCase();
       const popPct = item.pop != null ? Math.round(item.pop * 100) : 0;
-      if (RAIN_ICON_PREFIXES.has(icon) || popPct >= RAIN_POP_THRESHOLD) {
-        rain = true;
-      }
+      const temp = item.main?.temp ?? item.main?.temp_min ?? 0;
+      const hour = amsterdamHourFromUnix(item.dt);
       const windKmh = (item.wind?.speed ?? 0) * 3.6;
-      if (windKmh >= STRONG_WIND_KMH) {
-        strongWind = true;
+      const gustKmh = item.wind?.gust != null ? item.wind.gust * 3.6 : 0;
+
+      const isThunder = icon === THUNDER_ICON || /onweer|thunderstorm/.test(desc);
+      const isSnowOrIce =
+        icon === SNOW_ICON || /sneeuw|ijzel|hagel|snow|sleet|ice/.test(desc);
+      const isRain =
+        isThunder ||
+        RAIN_ICON_PREFIXES.has(icon) ||
+        popPct >= RAIN_POP_THRESHOLD ||
+        /regen|drizzle|rain/.test(desc);
+
+      if (isThunder) flags.thunderstorm = true;
+      if (isSnowOrIce) flags.snowOrIce = true;
+      if (isRain) {
+        flags.rain = true;
+        if (hour >= 6 && hour < 12) flags.rainMorning = true;
+        if (hour >= 17 && hour <= 22) flags.rainEvening = true;
       }
+      if (windKmh >= STRONG_WIND_KMH || gustKmh >= STRONG_GUST_KMH) {
+        flags.strongWind = true;
+      }
+      if (temp <= 0) flags.frost = true;
     }
 
-    return { rain, strongWind };
+    return flags;
   } catch (e) {
     console.warn('[afval-reminders] weerflags ophalen mislukt:', e.message);
     return empty;
@@ -10159,10 +10229,7 @@ async function buildTomorrowAfvalReminder(config, weatherFlags) {
 
   const flags =
     weatherFlags ||
-    (await fetchAfvalWeatherFlagsForDate(tomorrowStr).catch(() => ({
-      rain: false,
-      strongWind: false,
-    })));
+    (await fetchAfvalWeatherFlagsForDate(tomorrowStr).catch(() => emptyAfvalWeatherFlags()));
 
   const subject = parts.join(' en ');
   return {
@@ -10173,7 +10240,10 @@ async function buildTomorrowAfvalReminder(config, weatherFlags) {
       screen: 'praktisch',
       target_date: tomorrowStr,
       weather_rain: !!flags.rain,
+      weather_thunderstorm: !!flags.thunderstorm,
+      weather_snow_or_ice: !!flags.snowOrIce,
       weather_strong_wind: !!flags.strongWind,
+      weather_frost: !!flags.frost,
     },
   };
 }
@@ -10369,7 +10439,10 @@ async function sendPracticalReminderToSubscribers(config) {
         screen: 'praktisch',
         target_date: tomorrowStr,
         weather_rain: !!weatherFlags.rain,
+        weather_thunderstorm: !!weatherFlags.thunderstorm,
+        weather_snow_or_ice: !!weatherFlags.snowOrIce,
         weather_strong_wind: !!weatherFlags.strongWind,
+        weather_frost: !!weatherFlags.frost,
       },
     };
 
