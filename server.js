@@ -11523,6 +11523,19 @@ app.post('/api/setup-mysql-database', async (req, res) => {
   }
 });
 
+const { registerPollRoutes } = require('./polls');
+registerPollRoutes(app, {
+  executeQuery,
+  executeInsert,
+  authenticateToken,
+  requireOrgPortal,
+  requireAdmin,
+  toMysqlDateTime,
+  invalidateCache,
+  sendNotificationToFollowers,
+  pushRichImageUrl,
+});
+
 // 404 handler
 app.use('*', (req, res) => {
   res.status(404).json({ error: 'Route not found' });
@@ -12249,19 +12262,6 @@ async function ensureAppPasswordResetsTable() {
 
 
 
-
-const { registerPollRoutes } = require('./polls');
-registerPollRoutes(app, {
-  executeQuery,
-  executeInsert,
-  authenticateToken,
-  requireOrgPortal,
-  requireAdmin,
-  toMysqlDateTime,
-  invalidateCache,
-  sendNotificationToFollowers,
-  pushRichImageUrl,
-});
 
 // Lokale dev: listen
 if (process.env.NODE_ENV !== 'production' || !process.env.VERCEL) {
