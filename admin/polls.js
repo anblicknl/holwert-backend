@@ -20,6 +20,20 @@
     let editingId = null;
     let locked = false;
     let organizations = [];
+    let formRoot = null;
+
+    function qs(selector) {
+        return (formRoot || document).querySelector(selector);
+    }
+
+    function qsa(selector) {
+        return (formRoot || document).querySelectorAll(selector);
+    }
+
+    function closeForm() {
+        if (formRoot) formRoot.remove();
+        formRoot = null;
+    }
 
     function token() {
         if (isAdmin) return localStorage.getItem('authToken') || '';
@@ -60,11 +74,13 @@
     async function loadOrganizations() {
         if (!isAdmin) return;
         const data = await api(`${apiBase}/admin/organizations?limit=200&lite=1&page=1`, { headers: headers() });
-        organizations = data.organizations || [];
+        organizations = (data.organizations || []).slice().sort((a, b) =>
+            String(a.name || '').localeCompare(String(b.name || ''), 'nl', { sensitivity: 'base' })
+        );
     }
 
     function readQuestionsFromDom() {
-        return [...editor.querySelectorAll('[data-question]')].map((block) => ({
+        return [...qsa('[data-question]')].map((block) => ({
             prompt: block.querySelector('[data-prompt]').value.trim(),
             allow_multiple: block.querySelector('[data-multiple]').checked,
             options: [...block.querySelectorAll('[data-option]')].map((input) => input.value.trim()).filter(Boolean),
@@ -72,23 +88,32 @@
     }
 
     function renderQuestions() {
-        const mount = editor.querySelector('#pollQuestions');
+        const mount = qs('#pollQuestions');
         if (!mount) return;
         mount.innerHTML = questions.map((question, index) => `
             <div class="poll-question" data-question>
-                <label>Vraag ${index + 1}</label>
-                <input type="text" data-prompt value="${esc(question.prompt)}" placeholder="Bijvoorbeeld: Kom je naar de opruimdag?" maxlength="500">
-                <label class="checkbox-label"><input type="checkbox" data-multiple ${question.allow_multiple ? 'checked' : ''}> Meerdere antwoorden toegestaan</label>
+                <div class="form-group">
+                    <label>Vraag ${index + 1}</label>
+                    <input type="text" data-prompt value="${esc(question.prompt)}" placeholder="Bijvoorbeeld: Kom je naar de opruimdag?" maxlength="500" ${locked ? 'disabled' : ''}>
+                </div>
+                <div class="form-group checkbox-field">
+                    <label class="checkbox-label">
+                        <input type="checkbox" data-multiple ${question.allow_multiple ? 'checked' : ''} ${locked ? 'disabled' : ''}>
+                        <span>Meerdere antwoorden toegestaan</span>
+                    </label>
+                </div>
                 <div>
                     ${question.options.map((label) => `
                         <div class="poll-option-row">
-                            <input type="text" data-option value="${esc(label)}" placeholder="Antwoord" maxlength="255">
-                            <button type="button" class="btn btn-secondary" data-remove-option>−</button>
+                            <input type="text" data-option value="${esc(label)}" placeholder="Antwoord" maxlength="255" ${locked ? 'disabled' : ''}>
+                            <button type="button" class="btn btn-secondary btn-sm" data-remove-option ${locked ? 'disabled' : ''} title="Antwoord weghalen" aria-label="Antwoord weghalen"><i class="fas fa-minus"></i></button>
                         </div>
                     `).join('')}
                 </div>
-                <button type="button" class="btn btn-secondary" data-add-option>Antwoord toevoegen</button>
-                ${questions.length > 1 ? '<button type="button" class="btn btn-secondary" data-remove-question>Vraag verwijderen</button>' : ''}
+                <div class="poll-question__actions">
+                    <button type="button" class="btn btn-secondary btn-sm" data-add-option ${locked ? 'disabled' : ''}><i class="fas fa-plus"></i> Antwoord</button>
+                    ${questions.length > 1 ? `<button type="button" class="btn btn-secondary btn-sm" data-remove-question ${locked ? 'disabled' : ''}><i class="fas fa-trash"></i> Vraag weg</button>` : ''}
+                </div>
             </div>
         `).join('');
         bindQuestionEvents();
@@ -103,29 +128,29 @@
     }
 
     function bindQuestionEvents() {
-        editor.querySelectorAll('[data-add-option]').forEach((button) => {
+        qsa('[data-add-option]').forEach((button) => {
             button.addEventListener('click', () => {
                 captureQuestions();
-                const index = [...editor.querySelectorAll('[data-question]')].indexOf(button.closest('[data-question]'));
+                const index = [...qsa('[data-question]')].indexOf(button.closest('[data-question]'));
                 questions[index].options.push('');
                 renderQuestions();
             });
         });
-        editor.querySelectorAll('[data-remove-option]').forEach((button) => {
+        qsa('[data-remove-option]').forEach((button) => {
             button.addEventListener('click', () => {
                 captureQuestions();
                 const block = button.closest('[data-question]');
-                const qIndex = [...editor.querySelectorAll('[data-question]')].indexOf(block);
+                const qIndex = [...qsa('[data-question]')].indexOf(block);
                 const oIndex = [...block.querySelectorAll('[data-option]')].indexOf(button.parentElement.querySelector('[data-option]'));
                 if (questions[qIndex].options.length <= 2) return;
                 questions[qIndex].options.splice(oIndex, 1);
                 renderQuestions();
             });
         });
-        editor.querySelectorAll('[data-remove-question]').forEach((button) => {
+        qsa('[data-remove-question]').forEach((button) => {
             button.addEventListener('click', () => {
                 captureQuestions();
-                const index = [...editor.querySelectorAll('[data-question]')].indexOf(button.closest('[data-question]'));
+                const index = [...qsa('[data-question]')].indexOf(button.closest('[data-question]'));
                 questions.splice(index, 1);
                 renderQuestions();
             });
@@ -147,9 +172,11 @@
             }).join('') || '<p class="form-hint">Nog niemand</p>'}`
             : '';
         return `
-            <div class="poll-result">
-                <h3>Uitslag · ${poll.voter_count || 0} ${poll.voter_count === 1 ? 'deelnemer' : 'deelnemers'}</h3>
-                <p class="form-hint">${poll.visibility === 'visible' ? 'Zichtbaar: namen zijn te zien.' : 'Anoniem: alleen de aantallen.'}</p>
+            <div class="form-block">
+                <div class="form-block__head">
+                    <h4 class="form-block__title"><i class="fas fa-chart-bar" aria-hidden="true"></i> Uitslag</h4>
+                    <p class="form-block__intro">${poll.voter_count || 0} ${poll.voter_count === 1 ? 'deelnemer' : 'deelnemers'}. ${poll.visibility === 'visible' ? 'Namen zijn zichtbaar.' : 'Alleen de aantallen, zonder namen.'}</p>
+                </div>
                 ${poll.questions.map((question) => `
                     <div class="poll-question">
                         <strong>${esc(question.prompt)}</strong>
@@ -185,54 +212,105 @@
             }))
             : null;
         const orgOptions = organizations.map((org) => `<option value="${org.id}" ${Number(poll?.organization_id) === Number(org.id) ? 'selected' : ''}>${esc(org.name)}</option>`).join('');
-        editor.hidden = false;
-        editor.innerHTML = `
-            <form class="poll-editor" id="pollForm">
-                <h3>${editingId ? 'Peiling bewerken' : 'Nieuwe peiling'}</h3>
-                ${isAdmin ? `<div class="form-group"><label>Organisatie</label><select id="pollOrg" ${locked ? 'disabled' : ''}>${orgOptions}</select></div>` : ''}
-                <div class="form-group"><label>Titel</label><input id="pollTitle" required maxlength="255" value="${esc(poll?.title || '')}"></div>
-                <div class="form-group"><label>Toelichting</label><textarea id="pollIntro" rows="3">${esc(poll?.intro || '')}</textarea></div>
-                <div class="form-group">
-                    <label>Afbeelding</label>
-                    <input type="file" id="pollImage" accept="image/*">
-                    <p class="form-hint">Zonder foto gebruikt de app een vragenlijst als afbeelding.</p>
-                    ${imageUrl ? `<img class="poll-preview" src="${esc(imageUrl)}" alt="">` : ''}
-                    ${imageUrl ? '<button type="button" class="btn btn-secondary" id="pollClearImage">Foto weghalen</button>' : ''}
+        closeForm();
+        const overlay = document.createElement('div');
+        overlay.className = 'modal-overlay show';
+        overlay.innerHTML = `
+            <div class="modal-content modal-content--wide">
+                <div class="modal-header">
+                    <h3><i class="fas fa-list-check" aria-hidden="true"></i> ${editingId ? 'Peiling bewerken' : 'Nieuwe peiling'}</h3>
+                    <button type="button" class="modal-close" id="pollCancel" aria-label="Sluiten">&times;</button>
                 </div>
-                <div class="form-group">
-                    <label>Namen</label>
-                    <div class="poll-choice">
-                        <label><input type="radio" name="pollVisibility" value="anonymous" ${poll?.visibility !== 'visible' ? 'checked' : ''}> Anoniem</label>
-                        <label><input type="radio" name="pollVisibility" value="visible" ${poll?.visibility === 'visible' ? 'checked' : ''}> Zichtbaar</label>
+                <form class="modal-body" id="pollForm">
+                    <div class="form-block">
+                        <div class="form-block__head">
+                            <h4 class="form-block__title"><i class="fas fa-align-left" aria-hidden="true"></i> Basis</h4>
+                            <p class="form-block__intro">Titel en korte toelichting zoals die in de app verschijnen.</p>
+                        </div>
+                        ${isAdmin ? `<div class="form-group"><label for="pollOrg">Organisatie</label><select id="pollOrg" ${locked ? 'disabled' : ''}>${orgOptions}</select></div>` : ''}
+                        <div class="form-group"><label for="pollTitle">Titel</label><input id="pollTitle" required maxlength="255" value="${esc(poll?.title || '')}"></div>
+                        <div class="form-group"><label for="pollIntro">Toelichting</label><textarea id="pollIntro" rows="3">${esc(poll?.intro || '')}</textarea></div>
                     </div>
-                    <p class="form-hint">Anoniem toont alleen aantallen. Zichtbaar toont bij één vraag de namen in de app, en bij een enquête de namen in dit overzicht.</p>
+                    <div class="form-block">
+                        <div class="form-block__head">
+                            <h4 class="form-block__title"><i class="fas fa-list-check" aria-hidden="true"></i> Vragen</h4>
+                            <p class="form-block__intro">Eén vraag is een poll. Meer vragen maken er een enquête van.</p>
+                        </div>
+                        <div id="pollQuestions"></div>
+                        <button type="button" class="btn btn-secondary btn-sm" id="pollAddQuestion" ${locked ? 'disabled' : ''}><i class="fas fa-plus"></i> Vraag toevoegen</button>
+                        ${locked ? '<p class="form-hint">Er is al gestemd. De vragen blijven zoals ze zijn. Titel, foto, namen en sluitdatum kun je nog aanpassen.</p>' : ''}
+                    </div>
+                    <div class="form-block">
+                        <div class="form-block__head">
+                            <h4 class="form-block__title"><i class="fas fa-image" aria-hidden="true"></i> Media</h4>
+                            <p class="form-block__intro">Zonder foto toont de app een vragenlijst.</p>
+                        </div>
+                        <div class="form-group">
+                            <label for="pollImage">Afbeelding</label>
+                            <input type="file" id="pollImage" accept="image/*">
+                            <p class="form-hint">JPG, PNG of WebP, max. 9 MB.</p>
+                            ${imageUrl ? `<img class="poll-preview" src="${esc(imageUrl)}" alt="">` : ''}
+                            ${imageUrl ? '<button type="button" class="btn btn-secondary btn-sm" id="pollClearImage">Foto weghalen</button>' : ''}
+                        </div>
+                    </div>
+                    <div class="form-block">
+                        <div class="form-block__head">
+                            <h4 class="form-block__title"><i class="fas fa-user-secret" aria-hidden="true"></i> Namen</h4>
+                            <p class="form-block__intro">Anoniem toont alleen aantallen. Zichtbaar toont bij één vraag de namen in de app, en bij een enquête de namen hier.</p>
+                        </div>
+                        <div class="poll-choice">
+                            <label class="checkbox-label"><input type="radio" name="pollVisibility" value="anonymous" ${poll?.visibility !== 'visible' ? 'checked' : ''}> Anoniem</label>
+                            <label class="checkbox-label"><input type="radio" name="pollVisibility" value="visible" ${poll?.visibility === 'visible' ? 'checked' : ''}> Zichtbaar</label>
+                        </div>
+                    </div>
+                    <div class="form-block">
+                        <div class="form-block__head">
+                            <h4 class="form-block__title"><i class="fas fa-clock" aria-hidden="true"></i> Publicatie</h4>
+                            <p class="form-block__intro">Wanneer de peiling sluit, en of volgers een melding krijgen.</p>
+                        </div>
+                        <div class="form-group">
+                            <label for="pollCloses">Sluit op</label>
+                            <input type="datetime-local" id="pollCloses" value="${esc(toLocalInput(poll?.closes_at))}">
+                            <p class="form-hint">Leeg laten betekent dat de peiling open blijft.</p>
+                        </div>
+                        <div class="form-group checkbox-field">
+                            <label class="checkbox-label" for="pollPublish">
+                                <input type="checkbox" id="pollPublish" ${poll?.is_published ? 'checked' : ''}>
+                                <span>Publiceren en volgers een melding sturen</span>
+                            </label>
+                            <span class="form-hint">Een tweede keer opslaan stuurt niet opnieuw een melding.</span>
+                        </div>
+                    </div>
+                    ${poll ? resultHtml(poll) : ''}
+                </form>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" id="pollCancelFooter">Annuleren</button>
+                    <button type="submit" form="pollForm" class="btn btn-primary">Opslaan</button>
                 </div>
-                <div class="form-group"><label>Sluit op</label><input type="datetime-local" id="pollCloses" value="${esc(toLocalInput(poll?.closes_at))}"><p class="form-hint">Leeg laten betekent dat de peiling open blijft.</p></div>
-                <div id="pollQuestions"></div>
-                <button type="button" class="btn btn-secondary" id="pollAddQuestion" ${locked ? 'disabled' : ''}>Vraag toevoegen</button>
-                ${locked ? '<p class="form-hint">Er is al gestemd. De vragen blijven zoals ze zijn. Titel, foto, namen en sluitdatum kun je nog aanpassen.</p>' : ''}
-                <label class="checkbox-label"><input type="checkbox" id="pollPublish" ${poll?.is_published ? 'checked' : ''}> Publiceren en volgers een melding sturen</label>
-                <div style="display:flex;gap:8px;margin-top:12px;">
-                    <button type="submit" class="btn btn-primary">Opslaan</button>
-                    <button type="button" class="btn btn-secondary" id="pollCancel">Annuleren</button>
-                </div>
-                ${poll ? resultHtml(poll) : ''}
-            </form>
+            </div>
         `;
+        document.body.appendChild(overlay);
+        formRoot = overlay;
         renderQuestions();
-        editor.querySelector('#pollAddQuestion').addEventListener('click', () => {
+        qs('#pollAddQuestion').addEventListener('click', () => {
             captureQuestions();
             questions.push(blankQuestion());
             renderQuestions();
         });
-        const clear = editor.querySelector('#pollClearImage');
-        if (clear) clear.addEventListener('click', () => { imageUrl = ''; clear.previousElementSibling?.remove(); clear.remove(); });
-        editor.querySelector('#pollImage').addEventListener('change', async (event) => {
+        const clear = qs('#pollClearImage');
+        if (clear) {
+            clear.addEventListener('click', () => {
+                imageUrl = '';
+                qs('.poll-preview')?.remove();
+                clear.remove();
+            });
+        }
+        qs('#pollImage').addEventListener('change', async (event) => {
             const file = event.target.files && event.target.files[0];
             if (!file) return;
             try {
                 imageUrl = await uploadImage(file);
-                let preview = editor.querySelector('.poll-preview');
+                let preview = qs('.poll-preview');
                 if (!preview) {
                     preview = document.createElement('img');
                     preview.className = 'poll-preview';
@@ -243,8 +321,11 @@
                 alert(error.message);
             }
         });
-        editor.querySelector('#pollCancel').addEventListener('click', () => { editor.hidden = true; editor.innerHTML = ''; });
-        editor.querySelector('#pollForm').addEventListener('submit', savePoll);
+        const cancel = () => closeForm();
+        qs('#pollCancel').addEventListener('click', cancel);
+        qs('#pollCancelFooter').addEventListener('click', cancel);
+        overlay.addEventListener('click', (event) => { if (event.target === overlay) closeForm(); });
+        qs('#pollForm').addEventListener('submit', savePoll);
     }
 
     async function uploadImage(file) {
@@ -262,19 +343,19 @@
         event.preventDefault();
         captureQuestions();
         const payload = {
-            title: editor.querySelector('#pollTitle').value.trim(),
-            intro: editor.querySelector('#pollIntro').value.trim(),
+            title: qs('#pollTitle').value.trim(),
+            intro: qs('#pollIntro').value.trim(),
             image_url: imageUrl,
-            visibility: editor.querySelector('input[name="pollVisibility"]:checked')?.value || 'anonymous',
-            closes_at: editor.querySelector('#pollCloses').value || null,
-            is_published: editor.querySelector('#pollPublish').checked,
+            visibility: qs('input[name="pollVisibility"]:checked')?.value || 'anonymous',
+            closes_at: qs('#pollCloses').value || null,
+            is_published: qs('#pollPublish').checked,
             questions: locked && savedQuestions ? savedQuestions : questions.map((question) => ({
                 prompt: question.prompt,
                 allow_multiple: question.allow_multiple,
                 options: question.options.filter(Boolean).map((label) => ({ label })),
             })),
         };
-        if (isAdmin) payload.organization_id = editor.querySelector('#pollOrg')?.value;
+        if (isAdmin) payload.organization_id = qs('#pollOrg')?.value;
         try {
             const path = editingId ? `${endpoint}/${editingId}` : endpoint;
             await api(path, {
@@ -282,8 +363,7 @@
                 headers: headers(true),
                 body: JSON.stringify(payload),
             });
-            editor.hidden = true;
-            editor.innerHTML = '';
+            closeForm();
             await loadPolls();
         } catch (error) {
             alert(error.message);
@@ -295,22 +375,44 @@
             list.innerHTML = '<p class="empty-message">Nog geen peiling.</p>';
             return;
         }
-        list.innerHTML = `<table><thead><tr><th>Titel</th>${isAdmin ? '<th>Organisatie</th>' : ''}<th>Soort</th><th>Namen</th><th>Status</th><th>Stemmen</th><th></th></tr></thead><tbody>
-            ${polls.map((poll) => `
-                <tr>
+        const statusOf = (poll) => {
+            if (!poll.is_published) return { label: 'Concept', className: 'status-draft' };
+            if (poll.closed) return { label: 'Gesloten', className: 'status-draft' };
+            return { label: 'Gepubliceerd', className: 'status-published' };
+        };
+        const actions = (poll) => `
+            <div class="action-buttons">
+                <button type="button" class="btn-icon btn-edit" data-edit="${poll.id}" title="Bewerken" aria-label="Bewerken"><i class="fas fa-edit"></i></button>
+                <button type="button" class="btn-icon btn-delete" data-delete="${poll.id}" title="Verwijderen" aria-label="Verwijderen"><i class="fas fa-trash"></i></button>
+            </div>`;
+        list.innerHTML = `<div class="desktop-view"><table class="data-table"><thead><tr><th>Titel</th>${isAdmin ? '<th>Organisatie</th>' : ''}<th>Soort</th><th>Namen</th><th>Status</th><th>Stemmen</th><th class="cell-actions">Acties</th></tr></thead><tbody>
+            ${polls.map((poll) => {
+                const status = statusOf(poll);
+                return `<tr>
                     <td>${esc(poll.title)}</td>
                     ${isAdmin ? `<td>${esc(poll.organization_name || '')}</td>` : ''}
                     <td>${poll.question_count > 1 ? 'Enquête' : 'Poll'}</td>
                     <td>${poll.visibility === 'visible' ? 'Zichtbaar' : 'Anoniem'}</td>
-                    <td>${poll.is_published ? (poll.closed ? 'Gesloten' : 'Gepubliceerd') : 'Concept'}</td>
+                    <td><span class="list-card-status ${status.className}">${status.label}</span></td>
                     <td>${poll.voter_count || 0}</td>
-                    <td>
-                        <button type="button" class="btn btn-secondary" data-edit="${poll.id}">Openen</button>
-                        <button type="button" class="btn btn-secondary" data-delete="${poll.id}">Verwijderen</button>
-                    </td>
-                </tr>
-            `).join('')}
-        </tbody></table>`;
+                    <td class="cell-actions">${actions(poll)}</td>
+                </tr>`;
+            }).join('')}
+        </tbody></table></div>
+        <div class="mobile-cards-container mobile-view">${polls.map((poll) => {
+            const status = statusOf(poll);
+            return `<div class="list-card">
+                <div class="list-card-title">${esc(poll.title)}</div>
+                <div class="list-card-meta">
+                    <span>${poll.question_count > 1 ? 'Enquête' : 'Poll'}</span>
+                    <span class="list-card-meta-sep" aria-hidden="true">·</span>
+                    <span>${poll.visibility === 'visible' ? 'Zichtbaar' : 'Anoniem'}</span>
+                    <span class="list-card-meta-sep" aria-hidden="true">·</span>
+                    <span class="list-card-status ${status.className}">${status.label}</span>
+                </div>
+                <div class="list-card-actions">${actions(poll)}</div>
+            </div>`;
+        }).join('')}</div>`;
         list.querySelectorAll('[data-edit]').forEach((button) => {
             button.addEventListener('click', () => openPoll(button.getAttribute('data-edit')));
         });
@@ -335,7 +437,6 @@
             if (isAdmin && !organizations.length) await loadOrganizations();
             const data = await api(`${endpoint}/${id}`, { headers: headers() });
             renderEditor(data.poll);
-            editor.scrollIntoView({ behavior: 'smooth', block: 'start' });
         } catch (error) {
             alert(error.message);
         }
@@ -345,10 +446,7 @@
         if (!window.confirm('Deze peiling en alle stemmen verwijderen?')) return;
         try {
             await api(`${endpoint}/${id}`, { method: 'DELETE', headers: headers() });
-            if (String(editingId) === String(id)) {
-                editor.hidden = true;
-                editor.innerHTML = '';
-            }
+            if (String(editingId) === String(id)) closeForm();
             await loadPolls();
         } catch (error) {
             alert(error.message);

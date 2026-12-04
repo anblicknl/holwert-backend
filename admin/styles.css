@@ -3044,8 +3044,8 @@ input, select, textarea {
     font-weight: 600;
 }
 
-.poll-editor { border: 1px solid #e5e7eb; border-radius: 16px; padding: 16px; margin-bottom: 16px; background: #fff; }
-.poll-question { border: 1px dashed #d1d5db; border-radius: 12px; padding: 12px; margin: 12px 0; }
+.poll-question { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; margin: 0 0 12px; }
+.poll-question__actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .poll-option-row { display: flex; gap: 8px; margin-top: 8px; }
 .poll-option-row input { flex: 1; }
 .poll-choice { display: flex; gap: 16px; flex-wrap: wrap; margin: 8px 0 12px; }
