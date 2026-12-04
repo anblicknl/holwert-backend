@@ -12250,6 +12250,19 @@ async function ensureAppPasswordResetsTable() {
 
 
 
+const { registerPollRoutes } = require('./polls');
+registerPollRoutes(app, {
+  executeQuery,
+  executeInsert,
+  authenticateToken,
+  requireOrgPortal,
+  requireAdmin,
+  toMysqlDateTime,
+  invalidateCache,
+  sendNotificationToFollowers,
+  pushRichImageUrl,
+});
+
 // Lokale dev: listen
 if (process.env.NODE_ENV !== 'production' || !process.env.VERCEL) {
   app.listen(PORT, () => {

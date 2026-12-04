@@ -3044,3 +3044,14 @@ input, select, textarea {
     font-weight: 600;
 }
 
+.poll-editor { border: 1px solid #e5e7eb; border-radius: 16px; padding: 16px; margin-bottom: 16px; background: #fff; }
+.poll-question { border: 1px dashed #d1d5db; border-radius: 12px; padding: 12px; margin: 12px 0; }
+.poll-option-row { display: flex; gap: 8px; margin-top: 8px; }
+.poll-option-row input { flex: 1; }
+.poll-choice { display: flex; gap: 16px; flex-wrap: wrap; margin: 8px 0 12px; }
+.poll-bar { height: 8px; border-radius: 99px; background: #e5e7eb; overflow: hidden; margin-top: 4px; }
+.poll-bar > span { display: block; height: 100%; background: #1E3A8A; }
+.poll-result { margin-top: 8px; }
+.poll-names { color: #64748b; font-size: 0.85rem; margin: 2px 0 0; }
+.poll-preview { width: 160px; height: 90px; object-fit: cover; border-radius: 10px; display: block; margin-top: 8px; background: #eef2fb; }
+

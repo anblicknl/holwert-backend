@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Holwert Dorpsapp - Admin Panel</title>
-    <link rel="stylesheet" href="styles.css?v=20261127-news-gallery">
+    <link rel="stylesheet" href="styles.css?v=20261204-polls">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
 </head>
 <body class="admin-login-open">
@@ -107,6 +107,10 @@
                 <li class="nav-item" data-section="events">
                     <i class="fas fa-calendar"></i>
                     <span>Evenementen</span>
+                </li>
+                <li class="nav-item" data-section="polls">
+                    <i class="fas fa-list-check"></i>
+                    <span>Peilingen</span>
                 </li>
                 <li class="nav-item" data-section="practical">
                     <i class="fas fa-tools"></i>
@@ -483,6 +487,18 @@
                 </div>
             </section>
 
+            <section id="polls" class="content-section">
+                <div class="section-header">
+                    <h2><i class="fas fa-list-check"></i> Peilingen</h2>
+                    <button type="button" id="addPollBtn" class="btn btn-primary">
+                        <i class="fas fa-plus"></i> Nieuwe peiling
+                    </button>
+                </div>
+                <p class="section-description">Eén vraag is een poll. Meer vragen maken er een enquête van. Zonder foto toont de app een vragenlijst.</p>
+                <div id="pollEditor" hidden></div>
+                <div id="pollList" class="table-container"></div>
+            </section>
+
             <!-- Praktisch Section -->
             <section id="practical" class="content-section">
                 <div class="section-header">
@@ -720,5 +736,6 @@
     <!-- Cache-busting query parameter zodat nieuwe app.js altijd wordt opgehaald -->
     <script src="profile-blocks-ui.js?v=20260918-header-icon"></script>
     <script src="app.js?v=20261127-gallery-off"></script>
+    <script src="polls.js?v=20261204-polls"></script>
 </body>
 </html>

@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Dashboard - Holwert Dorpsapp</title>
-    <link rel="stylesheet" href="styles.css?v=20261127-news-gallery">
+    <link rel="stylesheet" href="styles.css?v=20261204-polls">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
 </head>
 <body>
@@ -257,6 +257,7 @@
                 <li class="nav-item" data-section="news"><i class="fas fa-newspaper"></i><span>Nieuws</span></li>
                 <li class="nav-item" data-section="reactions"><i class="fas fa-comment"></i><span>Reacties</span><span class="nav-badge-dot" id="reactionsNavDot" hidden aria-hidden="true"></span></li>
                 <li class="nav-item" data-section="events"><i class="fas fa-calendar"></i><span>Agenda</span></li>
+                <li class="nav-item" data-section="polls"><i class="fas fa-list-check"></i><span>Peiling</span></li>
                 <li class="nav-item" data-section="profile"><i class="fas fa-building"></i><span>Organisatie profiel</span></li>
                 <li class="nav-item" data-section="profile-blocks"><i class="fas fa-th-large"></i><span>Profielblokken</span></li>
             </ul>
@@ -300,6 +301,16 @@
                     <button type="button" id="addNewsBtn" class="btn btn-primary"><i class="fas fa-plus"></i> Nieuw artikel</button>
                 </div>
                 <div id="newsList" class="table-container"></div>
+            </section>
+
+            <section id="polls" class="content-section">
+                <div class="section-header">
+                    <h2><i class="fas fa-list-check"></i> Peiling</h2>
+                    <button type="button" id="addPollBtn" class="btn btn-primary"><i class="fas fa-plus"></i> Nieuwe peiling</button>
+                </div>
+                <p class="section-description">Eén vraag is een poll. Voeg meer vragen toe en het wordt een enquête. Zonder foto laat de app een vragenlijst zien.</p>
+                <div id="pollEditor" hidden></div>
+                <div id="pollList" class="table-container"></div>
             </section>
 
             <section id="events" class="content-section">
@@ -450,5 +461,6 @@
     })();
     </script>
     <script src="app.js?v=20261127-gallery-off"></script>
+    <script src="polls.js?v=20261204-polls"></script>
 </body>
 </html>
