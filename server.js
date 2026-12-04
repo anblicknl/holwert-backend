@@ -6006,7 +6006,7 @@ app.get('/api/admin/organizations', authenticateToken, requireAdmin, async (req,
       query += ` AND o.is_approved = ?`;
     }
 
-    query += ` ORDER BY o.created_at DESC LIMIT ? OFFSET ?`;
+    query += ` ORDER BY o.name ASC, o.id ASC LIMIT ? OFFSET ?`;
     params.push(parseInt(limit), parseInt(offset));
 
     // Get data and count in parallel (but still only 2 queries instead of sequential)
