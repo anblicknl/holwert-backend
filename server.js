@@ -130,6 +130,13 @@ function reactionsOpenFlag(value) {
   return value === true || value === 1 || value === '1' || value === 'true';
 }
 
+function newsBodyHasContent(value) {
+  const raw = String(value ?? '');
+  if (/<img\b/i.test(raw)) return true;
+  const text = raw.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/gi, ' ').trim();
+  return text.length > 0;
+}
+
 function sanitizeListNewsItem(article) {
   if (!article || typeof article !== 'object') return article;
   return {
@@ -9070,7 +9077,9 @@ app.post('/api/org/news', authenticateToken, requireOrgPortal, async (req, res) 
     const orgId = req.organizationId;
     const userId = req.user.userId;
     const { title, content, category, custom_category, image_url, youtube_url, source_name, source_url, pdf_url, is_published, published_at, reactions_open, linked_event_id, gallery } = req.body || {};
-    if (!title) return res.status(400).json({ error: 'title is required' });
+    if (!String(title || '').trim() || !newsBodyHasContent(content)) {
+      return res.status(400).json({ error: 'Titel en inhoud zijn verplicht' });
+    }
     const finalCategory = category || 'dorpsnieuws';
     const finalCustomCategory = finalCategory === 'overig' && custom_category ? String(custom_category).trim() : null;
     const isPublished = is_published === true;
@@ -9143,6 +9152,9 @@ app.put('/api/org/news/:id', authenticateToken, requireOrgPortal, async (req, re
     const { title, content, category, custom_category, image_url, youtube_url, source_name, source_url, pdf_url, is_published, published_at, reactions_open, linked_event_id, gallery } = req.body || {};
     const existing = await executeQuery('SELECT id, pdf_url, is_published FROM news WHERE id = ? AND organization_id = ?', [id, orgId]);
     if (!existing.rows?.length) return res.status(404).json({ error: 'Artikel niet gevonden' });
+    if (!String(title || '').trim() || !newsBodyHasContent(content)) {
+      return res.status(400).json({ error: 'Titel en inhoud zijn verplicht' });
+    }
     const wasPublished = !!existing.rows[0].is_published;
     const oldPdfUrl = existing.rows[0].pdf_url || null;
     let linkedEventId;

@@ -1828,8 +1828,8 @@
                                 <p class="form-block__intro">Titel en onderwerp van het bericht.</p>
                             </div>
                             <div class="form-group">
-                                <label>Titel</label>
-                                <input type="text" id="newsTitle" value="${escapeHtml(article?.title || '')}" ${ro}>
+                                <label for="newsTitle">Titel *</label>
+                                <input type="text" id="newsTitle" value="${escapeHtml(article?.title || '')}" required ${ro}>
                             </div>
                             ${categoryFieldsHtml}
                         </div>
@@ -1839,9 +1839,9 @@
                                 <p class="form-block__intro">De tekst van het artikel zoals die in de app verschijnt.</p>
                             </div>
                             <div class="form-group">
-                                <label>Inhoud</label>
+                                <label for="newsContent">Inhoud *</label>
                                 ${editorToolbar}
-                                <textarea id="newsContent" rows="6" ${ro}>${escapeHtml(article?.content || '')}</textarea>
+                                <textarea id="newsContent" rows="6" required ${ro}>${escapeHtml(article?.content || '')}</textarea>
                             </div>
                             ${galleryEditorHtml}
                         </div>
@@ -1967,6 +1967,16 @@
             }
             if (!isPreview) {
                 overlay.querySelector('#newsSaveBtn').addEventListener('click', async () => {
+                    const titleValue = document.getElementById('newsTitle').value.trim();
+                    const contentValue = document.getElementById('newsContent').value.trim();
+                    const contentText = contentValue.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/gi, ' ').trim();
+                    const missingFields = [];
+                    if (!titleValue) missingFields.push('Titel');
+                    if (!contentText && !/<img\b/i.test(contentValue)) missingFields.push('Inhoud');
+                    if (missingFields.length) {
+                        alert(`Vul de volgende verplichte velden in: ${missingFields.join(', ')}`);
+                        return;
+                    }
                     const btn = overlay.querySelector('#newsSaveBtn');
                     const file = document.getElementById('newsImageFile')?.files?.[0];
                     let imageUrl = (document.getElementById('newsImageUrlInput')?.value || '').trim();
