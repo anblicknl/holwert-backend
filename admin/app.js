@@ -4783,6 +4783,8 @@ class HolwertAdmin {
                             <th>Categorie</th>
                             <th>Organisatie</th>
                             <th>Status</th>
+                            <th title="Aantal keer geopend">Geopend</th>
+                            <th title="Unieke ingelogde accounts">Gebruiker</th>
                             <th>Datum</th>
                             <th>Acties</th>
                         </tr>
@@ -4813,6 +4815,8 @@ class HolwertAdmin {
                                         ${this.newsPublishStatus(article).label}
                                     </span>
                                 </td>
+                                <td>${Number(article.open_count) || 0}</td>
+                                <td>${Number(article.user_open_count) || 0}</td>
                                 <td>
                                     <small>${this.formatNewsArticleDate(article)}</small>
                                 </td>
@@ -4850,6 +4854,10 @@ class HolwertAdmin {
                             <span>${this.escHtml(org)}</span>
                             <span class="list-card-meta-sep" aria-hidden="true">·</span>
                             <span class="list-card-status ${this.newsPublishStatus(article).className}">${this.newsPublishStatus(article).label}</span>
+                            <span class="list-card-meta-sep" aria-hidden="true">·</span>
+                            <span title="Aantal keer geopend">Geopend ${Number(article.open_count) || 0}</span>
+                            <span class="list-card-meta-sep" aria-hidden="true">·</span>
+                            <span title="Unieke ingelogde accounts">Gebruiker ${Number(article.user_open_count) || 0}</span>
                         </div>
                         <div class="list-card-actions action-buttons">
                             <button class="btn btn-icon btn-view" data-action="view" data-id="${article.id}" title="Bekijken"><i class="fas fa-eye"></i></button>

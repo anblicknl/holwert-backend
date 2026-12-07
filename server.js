@@ -1107,6 +1107,14 @@ async function deleteOrganizationAndRelated(orgId) {
 
   await safeDelete('DELETE FROM push_notification_mutes WHERE organization_id = ?', [orgId]);
   await executeQuery('DELETE FROM follows WHERE organization_id = ?', [orgId]);
+  try {
+    await executeQuery(
+      'DELETE news_user_opens FROM news_user_opens INNER JOIN news ON news.id = news_user_opens.news_id WHERE news.organization_id = ?',
+      [orgId]
+    );
+  } catch (e) {
+    console.warn('[org-delete] news_user_opens:', e.message);
+  }
   await executeQuery('DELETE FROM news WHERE organization_id = ?', [orgId]);
   await executeQuery('DELETE FROM events WHERE organization_id = ?', [orgId]);
   if (userIds.length) {
@@ -2059,6 +2067,8 @@ async function ensureNewsColumns() {
     ['followers_notified_at', 'DATETIME NULL'],
     ['linked_event_id', 'INT NULL'],
     ['gallery_json', 'TEXT NULL'],
+    ['open_count', 'INT NOT NULL DEFAULT 0'],
+    ['user_open_count', 'INT NOT NULL DEFAULT 0'],
   ];
   let addedFollowersNotified = false;
   for (const [col, def] of cols) {
@@ -2110,6 +2120,91 @@ async function ensureNewsReactionsTable() {
   `);
   _newsReactionsTableReady = true;
 }
+
+let _newsOpensReady = false;
+const newsOpenRecent = new Map();
+
+function readOptionalUserId(req) {
+  const header = req.headers.authorization || req.headers.Authorization;
+  if (!header || !String(header).startsWith('Bearer ')) return null;
+  try {
+    const decoded = jwt.verify(String(header).slice(7), JWT_SECRET);
+    const id = parseInt(decoded.userId || decoded.id, 10);
+    return Number.isFinite(id) && id > 0 ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+async function ensureNewsOpens() {
+  if (_newsOpensReady) return;
+  await ensureNewsColumns();
+  await executeQuery(`
+    CREATE TABLE IF NOT EXISTS news_user_opens (
+      news_id INT NOT NULL,
+      user_id INT NOT NULL,
+      opened_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (news_id, user_id),
+      INDEX idx_news_user_opens_news (news_id)
+    )
+  `);
+  _newsOpensReady = true;
+}
+
+app.post('/api/news/:id/open', async (req, res) => {
+  try {
+    const newsId = parseInt(req.params.id, 10);
+    if (!Number.isFinite(newsId) || newsId <= 0) {
+      return res.status(400).json({ error: 'Ongeldig id' });
+    }
+    await ensureNewsOpens();
+    const userId = readOptionalUserId(req);
+    const key = `${newsId}:${userId || getClientIp(req)}`;
+    const now = Date.now();
+    if (now - (newsOpenRecent.get(key) || 0) < 8000) {
+      return res.json({ counted: false });
+    }
+    newsOpenRecent.set(key, now);
+
+    const updated = await executeQuery(
+      `UPDATE news SET open_count = COALESCE(open_count, 0) + 1
+       WHERE id = ? AND ${sqlNewsPubliclyVisible('')}`,
+      [newsId]
+    );
+    if (!updated.rowCount) {
+      newsOpenRecent.delete(key);
+      return res.status(404).json({ error: 'Artikel niet gevonden' });
+    }
+    if (newsOpenRecent.size > 4000) {
+      const cutoff = now - 60000;
+      for (const [seenKey, seenAt] of newsOpenRecent) {
+        if (seenAt < cutoff) newsOpenRecent.delete(seenKey);
+      }
+    }
+
+    if (userId) {
+      try {
+        await executeQuery(
+          'INSERT INTO news_user_opens (news_id, user_id) VALUES (?, ?)',
+          [newsId, userId]
+        );
+        await executeQuery(
+          'UPDATE news SET user_open_count = COALESCE(user_open_count, 0) + 1 WHERE id = ?',
+          [newsId]
+        );
+      } catch (error) {
+        const msg = String(error.message || '');
+        if (!/duplicate/i.test(msg) && !msg.includes('1062')) {
+          console.warn('[news open] unieke gebruiker niet geteld:', msg);
+        }
+      }
+    }
+    res.json({ counted: true });
+  } catch (error) {
+    console.error('POST /api/news/:id/open error:', error);
+    res.status(500).json({ error: 'Open niet geteld' });
+  }
+});
 
 let _orgColsMigrated = false;
 async function ensureOrgColumns() {
@@ -5189,7 +5284,7 @@ app.get('/api/admin/news', authenticateToken, async (req, res) => {
     const imageField = isMinimal ? 'n.image_url' : 'n.image_url';
     let query = `
       SELECT n.id, n.title, ${contentField}, n.excerpt, n.category, n.custom_category, ${imageField}, 
-             n.is_published, n.author_id, n.organization_id, n.created_at, n.updated_at,
+             n.is_published, n.open_count, n.user_open_count, n.author_id, n.organization_id, n.created_at, n.updated_at,
              COALESCE(n.published_at, n.created_at) as published_at,
              u.first_name, u.last_name, o.name as organization_name, o.logo_url as organization_logo
       FROM news n
@@ -5609,6 +5704,7 @@ app.delete('/api/admin/news/:id', authenticateToken, requireAdmin, async (req, r
     }
     await executeQuery('DELETE FROM bookmarks WHERE news_id = ?', [id]).catch(() => {});
     await executeQuery('DELETE FROM news_reactions WHERE news_id = ?', [id]).catch(() => {});
+    await executeQuery('DELETE FROM news_user_opens WHERE news_id = ?', [id]).catch(() => {});
     if (oldPdfUrl) {
       cleanupHostedPdfIfUnreferenced(oldPdfUrl).catch(() => {});
     }
@@ -9024,7 +9120,7 @@ app.get('/api/org/news', authenticateToken, requireOrgPortal, async (req, res) =
     const { page = 1, limit = 20, status } = req.query;
     const offset = (page - 1) * limit;
     const orgId = req.organizationId;
-    let query = `SELECT n.id, n.title, LEFT(COALESCE(n.content, ''), 500) as excerpt, n.category, n.custom_category, n.image_url, n.is_published, n.reactions_open, COALESCE(n.published_at, n.created_at) as published_at, n.organization_id, n.created_at, n.updated_at
+    let query = `SELECT n.id, n.title, LEFT(COALESCE(n.content, ''), 500) as excerpt, n.category, n.custom_category, n.image_url, n.is_published, n.open_count, n.user_open_count, n.reactions_open, COALESCE(n.published_at, n.created_at) as published_at, n.organization_id, n.created_at, n.updated_at
       FROM news n WHERE n.organization_id = ?`;
     const params = [orgId];
     if (status === 'published') { query += ` AND n.is_published = true`; }
@@ -9054,7 +9150,7 @@ app.get('/api/org/news/:id', authenticateToken, requireOrgPortal, async (req, re
     await ensureNewsColumns();
     const orgId = req.organizationId;
     const result = await executeQuery(
-      'SELECT id, title, content, excerpt, category, custom_category, image_url, youtube_url, source_name, source_url, pdf_url, linked_event_id, gallery_json, is_published, reactions_open, COALESCE(published_at, created_at) as published_at, organization_id, author_id, created_at, updated_at FROM news WHERE id = ? AND organization_id = ?',
+      'SELECT id, title, content, excerpt, category, custom_category, image_url, youtube_url, source_name, source_url, pdf_url, linked_event_id, gallery_json, is_published, open_count, user_open_count, reactions_open, COALESCE(published_at, created_at) as published_at, organization_id, author_id, created_at, updated_at FROM news WHERE id = ? AND organization_id = ?',
       [req.params.id, orgId]
     );
     if (!result.rows?.length) return res.status(404).json({ error: 'Artikel niet gevonden' });
@@ -9244,6 +9340,7 @@ app.delete('/api/org/news/:id', authenticateToken, requireOrgPortal, async (req,
     if (!n) return res.status(404).json({ error: 'Artikel niet gevonden' });
     await executeQuery('DELETE FROM bookmarks WHERE news_id = ?', [id]).catch(() => {});
     await executeQuery('DELETE FROM news_reactions WHERE news_id = ?', [id]).catch(() => {});
+    await executeQuery('DELETE FROM news_user_opens WHERE news_id = ?', [id]).catch(() => {});
     if (oldPdfUrl) {
       cleanupHostedPdfIfUnreferenced(oldPdfUrl).catch(() => {});
     }

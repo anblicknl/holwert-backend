@@ -1614,11 +1614,13 @@
             const list = data.news || [];
             container.innerHTML = list.length
                 ? `<div class="desktop-view">
-                    <table class="data-table"><thead><tr><th>Titel</th><th>Onderwerp</th><th>Status</th><th>Datum</th><th class="cell-actions">Acties</th></tr></thead><tbody>${
+                    <table class="data-table"><thead><tr><th>Titel</th><th>Onderwerp</th><th>Status</th><th title="Aantal keer geopend">Geopend</th><th title="Unieke ingelogde accounts">Gebruiker</th><th>Datum</th><th class="cell-actions">Acties</th></tr></thead><tbody>${
                     list.map(n => `<tr>
                         <td>${escapeHtml(n.title || '')}</td>
                         <td>${escapeHtml(newsCategoryLabel(n.category, n.custom_category))}</td>
                         <td><span class="list-card-status ${newsPublishStatus(n).className}">${newsPublishStatus(n).label}</span></td>
+                        <td>${Number(n.open_count) || 0}</td>
+                        <td>${Number(n.user_open_count) || 0}</td>
                         <td>${n.published_at ? new Date(n.published_at).toLocaleDateString('nl-NL') : '-'}</td>
                         <td class="cell-actions">
                             <div class="action-buttons">
@@ -1645,6 +1647,10 @@
                                 <span>${category}</span>
                                 <span class="list-card-meta-sep" aria-hidden="true">·</span>
                                 <span class="list-card-status ${st.className}">${st.label}</span>
+                                <span class="list-card-meta-sep" aria-hidden="true">·</span>
+                                <span title="Aantal keer geopend">Geopend ${Number(n.open_count) || 0}</span>
+                                <span class="list-card-meta-sep" aria-hidden="true">·</span>
+                                <span title="Unieke ingelogde accounts">Gebruiker ${Number(n.user_open_count) || 0}</span>
                             </div>
                             <div class="list-card-actions">
                                 <button type="button" class="btn-icon btn-view" data-preview-news="${n.id}" title="Preview" aria-label="Preview"><i class="fas fa-eye"></i></button>
@@ -1746,7 +1752,7 @@
                             <button type="button" class="modal-close">&times;</button>
                         </div>
                         <div class="modal-body">
-                            <p class="news-preview-kicker">${escapeHtml(newsCategoryLabel(article?.category, article?.custom_category))} · ${escapeHtml(when)} · ${status} · ${reactions}</p>
+                            <p class="news-preview-kicker">${escapeHtml(newsCategoryLabel(article?.category, article?.custom_category))} · ${escapeHtml(when)} · ${status} · ${reactions} · Geopend ${Number(article?.open_count) || 0} · Gebruiker ${Number(article?.user_open_count) || 0}</p>
                             <h4 class="news-preview-title">${escapeHtml(article?.title || 'Artikel')}</h4>
                             ${previewThumbHtml(article?.image_url, article?.title || '')}
                             <div class="news-preview-body"></div>
