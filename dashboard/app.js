@@ -330,6 +330,44 @@
     const orgRegisterForm = document.getElementById('orgRegisterForm');
     const orgRegisterError = document.getElementById('orgRegisterError');
     const userInfo = document.getElementById('userInfo');
+
+    function safeOrgLogoUrl(url) {
+        const s = String(url || '').trim();
+        if (/^https?:\/\//i.test(s)) return s;
+        if (s.startsWith('/') && !s.startsWith('//')) return s;
+        return '';
+    }
+
+    function safeBrandColor(color) {
+        const s = String(color || '').trim();
+        return /^#[0-9A-Fa-f]{6}$/.test(s) ? s : '#0f46ae';
+    }
+
+    function orgInitial(name) {
+        const text = String(name || '').trim();
+        return text ? text.charAt(0).toUpperCase() : 'O';
+    }
+
+    function orgLogoMarkHtml(sizeClass) {
+        const name = organization?.name || currentUser?.email || 'Organisatie';
+        const logo = safeOrgLogoUrl(organization?.logo_url);
+        const brand = safeBrandColor(organization?.brand_color);
+        const fallback = `<span class="org-logo-fallback" style="background:${brand}">${escapeHtml(orgInitial(name))}</span>`;
+        const image = logo
+            ? `<img src="${escapeHtml(logo)}" alt="" onerror="this.hidden=true; this.nextElementSibling.hidden=false"><span class="org-logo-fallback" hidden style="background:${brand}">${escapeHtml(orgInitial(name))}</span>`
+            : fallback;
+        return `<span class="org-logo-mark ${sizeClass}" style="--org-brand:${brand}">${image}</span>`;
+    }
+
+    function paintOrgIdentity() {
+        if (!userInfo) return;
+        const name = organization?.name || currentUser?.email || '';
+        if (!name) {
+            userInfo.innerHTML = '';
+            return;
+        }
+        userInfo.innerHTML = `<span class="org-chip">${orgLogoMarkHtml('org-logo-mark--sm')}<span class="org-chip-name">${escapeHtml(name)}</span></span>`;
+    }
     const logoutBtn = document.getElementById('logoutBtn');
     const forgotPasswordPanel = document.getElementById('forgotPasswordPanel');
     const resetPasswordPanel = document.getElementById('resetPasswordPanel');
@@ -1263,7 +1301,7 @@
             loginError.classList.remove('show', 'login-feedback--success', 'login-feedback--error');
             loginScreen.classList.remove('active');
             mainScreen.classList.add('active');
-            if (userInfo) userInfo.textContent = organization?.name || currentUser.email;
+            paintOrgIdentity();
             loadNews();
             openSectionFromHash();
             loadEvents();
@@ -1291,6 +1329,7 @@
         const loginSubmitSpan = loginForm?.querySelector('button[type="submit"] span');
         if (loginSubmitSpan) loginSubmitSpan.textContent = 'Inloggen';
         loginError.classList.remove('show', 'login-feedback--success', 'login-feedback--error');
+        if (userInfo) userInfo.innerHTML = '';
         if (orgRegisterError) {
             orgRegisterError.textContent = '';
             orgRegisterError.classList.remove('show');
@@ -2891,8 +2930,9 @@
             }
             alert('Opgeslagen.');
             organization = data.organization;
-            if (userInfo) userInfo.textContent = organization?.name || currentUser?.email;
+            paintOrgIdentity();
             loadProfile();
+            loadOverview();
         } finally {
             if (btn) { btn.disabled = false; btn.textContent = 'Opslaan'; }
         }
@@ -2968,7 +3008,7 @@
                 organization = data.organization;
                 loginScreen.classList.remove('active');
                 mainScreen.classList.add('active');
-                if (userInfo) userInfo.textContent = organization?.name || currentUser?.email;
+                paintOrgIdentity();
                 loadNews();
                 openSectionFromHash();
                 loadEvents();
@@ -3059,11 +3099,18 @@
             };
 
             const orgName = escapeHtml(organization?.name || 'Jouw organisatie');
+            const brand = safeBrandColor(organization?.brand_color);
+            paintOrgIdentity();
 
             container.innerHTML = `
-                <div class="overview-welcome">
-                    <h3>Welkom terug, ${orgName}!</h3>
-                    <p class="form-hint">Hier zie je een snel overzicht van jouw activiteit in de Holwert Dorpsapp.</p>
+                <div class="overview-welcome" style="--org-brand:${brand}">
+                    <div class="overview-org">
+                        ${orgLogoMarkHtml('org-logo-mark--lg')}
+                        <div class="overview-org-text">
+                            <h3>${orgName}</h3>
+                            <p class="form-hint">Hier zie je een snel overzicht van jouw activiteit in de Holwert Dorpsapp.</p>
+                        </div>
+                    </div>
                 </div>
                 <div class="overview-stats">
                     <div class="stat-card stat-followers stat-card-clickable" role="button" tabindex="0" title="Bekijk wie jullie volgt" data-goto-followers="1">

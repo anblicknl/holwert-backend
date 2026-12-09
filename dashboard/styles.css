@@ -449,7 +449,35 @@ body {
     white-space: nowrap;
 }
 .header-right { display: flex; align-items: center; gap: 1rem; }
-.user-info { color: #666; font-size: 0.9rem; }
+.user-info { color: #333; font-size: 0.9rem; font-weight: 600; min-width: 0; }
+.org-chip { display: inline-flex; align-items: center; gap: 0.55rem; min-width: 0; max-width: 280px; }
+.org-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.org-logo-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 0 0 2px var(--org-brand, #0f46ae);
+    overflow: hidden;
+}
+.org-logo-mark--sm { width: 32px; height: 32px; }
+.org-logo-mark--lg { width: 64px; height: 64px; box-shadow: 0 0 0 3px var(--org-brand, #0f46ae); }
+.org-logo-mark img { width: 100%; height: 100%; object-fit: contain; display: block; background: #fff; padding: 3px; }
+.org-logo-fallback {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-weight: 700;
+    line-height: 1;
+}
+.org-logo-mark--sm .org-logo-fallback { font-size: 0.85rem; }
+.org-logo-mark--lg .org-logo-fallback { font-size: 1.45rem; }
+.org-logo-fallback[hidden] { display: none; }
 
 .sidebar {
     grid-area: sidebar;
@@ -998,7 +1026,17 @@ body {
 .modal-footer { padding: 1rem 1.5rem; border-top: 1px solid #e0e0e0; display: flex; justify-content: flex-end; gap: 0.5rem; }
 
 /* ── Overzicht / startscherm ── */
-.overview-welcome { margin-bottom: 1rem; }
+.overview-welcome {
+    margin-bottom: 1rem;
+    background: #fff;
+    border: 1px solid #e8eaf0;
+    border-top: 4px solid var(--org-brand, #0f46ae);
+    border-radius: 14px;
+    padding: 1rem 1.15rem;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+}
+.overview-org { display: flex; align-items: center; gap: 1rem; min-width: 0; }
+.overview-org-text { min-width: 0; }
 .overview-welcome h3 { font-size: 1.25rem; margin: 0 0 0.25rem; }
 
 .new-followers-banner {
@@ -1500,6 +1538,10 @@ body {
     }
 
     .user-info {
+        display: flex;
+    }
+
+    .org-chip-name {
         display: none;
     }
 
