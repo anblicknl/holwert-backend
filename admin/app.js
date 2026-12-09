@@ -8337,6 +8337,7 @@ class HolwertAdmin {
         const modal = document.createElement('div');
         modal.className = 'modal-overlay';
         const userId = user.id;
+        const isSuperAdmin = String(this.currentUser?.role || '').trim().toLowerCase() === 'superadmin';
         const inferredOrg = this.inferOrgLinkForUser(user);
         const orgSelectId = user.organization_id ?? inferredOrg?.id ?? null;
         const orgLinkHint = !user.organization_id && inferredOrg
@@ -8397,6 +8398,12 @@ class HolwertAdmin {
                             </select>
                             <span class="form-hint">Voor dashboard-inlog: juiste organisatie kiezen en rol «Gebruiker» laten staan.</span>
                         </div>
+                        ${isSuperAdmin ? `
+                        <div class="form-group">
+                            <label for="editPassword">Nieuw wachtwoord</label>
+                            <input type="password" id="editPassword" name="password" minlength="6" autocomplete="new-password" placeholder="Leeg laten = ongewijzigd">
+                            <span class="form-hint">Minimaal 6 tekens. Alleen invullen als je het wachtwoord wilt vervangen. Dit geldt voor app-accounts, organisatie-inlog en beheerders.</span>
+                        </div>` : ''}
                         <div class="form-group">
                             <label>Profielfoto</label>
                             <div class="profile-image-section">
@@ -8563,6 +8570,14 @@ class HolwertAdmin {
                 is_active: formData.get('is_active') === 'true',
                 profile_image_url: profileImageUrl
             };
+            const newPassword = String(document.getElementById('editPassword')?.value || '');
+            if (newPassword.trim()) {
+                if (newPassword.length < 6) {
+                    this.showNotification('Het wachtwoord moet minimaal 6 tekens zijn.', 'error');
+                    return;
+                }
+                userData.password = newPassword;
+            }
             const orgEl = document.getElementById('editOrganizationId');
             if (orgEl) {
                 const v = orgEl.value;
@@ -8573,7 +8588,7 @@ class HolwertAdmin {
                 }
             }
 
-            console.log('Saving user data:', { ...userData, profile_image_url: profileImageUrl ? 'base64 data' : null });
+            console.log('Saving user data:', { ...userData, password: userData.password ? '(nieuw)' : undefined, profile_image_url: profileImageUrl ? 'base64 data' : null });
             console.log('API URL:', `${this.apiBaseUrl}/admin/users/${userId}`);
             console.log('Token:', this.token ? 'Present' : 'Missing');
 

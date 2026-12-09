@@ -8485,8 +8485,21 @@ app.put('/api/admin/users/:id', authenticateToken, requireAdmin, async (req, res
     if (relationship_with_holwert !== undefined) { sets.push('relationship_with_holwert = ?'); params.push(relationship_with_holwert); }
     if (profile_number !== undefined) { sets.push('profile_number = ?'); params.push(profile_number); }
     if (organization_id !== undefined) { sets.push('organization_id = ?'); params.push(organization_id === '' || organization_id == null ? null : parseInt(organization_id, 10)); }
-    if (password) {
-      const hashed = await bcrypt.hash(password, 10);
+    if (password !== undefined && String(password).trim() !== '') {
+      const nextPassword = String(password);
+      if (nextPassword.length < 6) {
+        return res.status(400).json({ error: 'Het wachtwoord moet minimaal 6 tekens zijn' });
+      }
+      const jwtRole = normalizeAdminRole(req.user && req.user.role);
+      let isSuperAdmin = SUPERADMIN_ROLES.has(jwtRole);
+      if (!isSuperAdmin && req.user?.userId != null) {
+        const roleRow = await executeQuery('SELECT role FROM users WHERE id = ?', [req.user.userId]);
+        isSuperAdmin = SUPERADMIN_ROLES.has(normalizeAdminRole(roleRow.rows?.[0]?.role));
+      }
+      if (!isSuperAdmin) {
+        return res.status(403).json({ error: 'Alleen een superadmin kan een wachtwoord instellen' });
+      }
+      const hashed = await bcrypt.hash(nextPassword, 10);
       sets.push('password_hash = ?');
       params.push(hashed);
     }
