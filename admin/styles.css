@@ -3055,3 +3055,12 @@ input, select, textarea {
 .poll-names { color: #64748b; font-size: 0.85rem; margin: 2px 0 0; }
 .poll-preview { width: 160px; height: 90px; object-fit: cover; border-radius: 10px; display: block; margin-top: 8px; background: #eef2fb; }
 
+.usage-stats { margin-bottom: 0.5rem; }
+.usage-heading { margin: 1.4rem 0 0.6rem; font-size: 1.05rem; }
+.usage-unused { color: #64748b; font-size: 0.9rem; margin: 0.6rem 0 0; }
+.usage-split { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 1.5rem; }
+.usage-bars { display: flex; flex-direction: column; gap: 0.35rem; }
+.usage-bar-row { display: grid; grid-template-columns: 92px 1fr 36px; gap: 0.5rem; align-items: center; font-size: 0.85rem; }
+.usage-bar { height: 8px; background: #e5e7eb; border-radius: 99px; overflow: hidden; }
+.usage-bar > span { display: block; height: 100%; background: #1E3A8A; }
+

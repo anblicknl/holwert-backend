@@ -662,10 +662,9 @@ class HolwertAdmin {
         });
 
         this.initSidebarToggle();
-        document.querySelectorAll('#usage [data-usage-days]').forEach((btn) => {
+        document.querySelectorAll('#usage [data-usage-period]').forEach((btn) => {
             btn.addEventListener('click', () => {
-                const days = parseInt(btn.getAttribute('data-usage-days'), 10);
-                this.loadUsage(Number.isFinite(days) ? days : 30);
+                this.loadUsage(btn.getAttribute('data-usage-period') || 'month');
             });
         });
 
@@ -1176,46 +1175,117 @@ class HolwertAdmin {
                 this.loadContentPages();
                 break;
             case 'usage':
-                this.loadUsage(this.usageDays || 30);
+                this.loadUsage(this.usagePeriod || 'month');
                 break;
         }
     }
 
-    async loadUsage(days = 30) {
-        this.usageDays = days;
+    usageTable(rows, withWeekly = false) {
+        const used = rows.filter((row) => row.views > 0);
+        const unused = rows.filter((row) => !row.views);
+        const head = withWeekly
+            ? '<th>Onderdeel</th><th>Keer</th><th>Uniek</th><th>Per week</th>'
+            : '<th>Onderdeel</th><th>Keer</th><th>Uniek</th>';
+        const table = used.length
+            ? `<div class="data-table-container"><table class="data-table"><thead><tr>${head}</tr></thead><tbody>
+                ${used.map((row) => `<tr><td>${this.escHtml(row.label)}</td><td>${row.views}</td><td>${row.devices}</td>${withWeekly ? `<td>${row.weekly || 0}</td>` : ''}</tr>`).join('')}
+               </tbody></table></div>`
+            : '<p class="text-muted">Nog niets gemeten.</p>';
+        const quiet = unused.length
+            ? `<p class="usage-unused"><strong>Nog niet gebruikt:</strong> ${unused.map((row) => this.escHtml(row.label)).join(' · ')}</p>`
+            : '';
+        return table + quiet;
+    }
+
+    usageFunnels(funnels) {
+        return `<div class="usage-split">${(funnels || []).map((funnel) => {
+            const first = Number(funnel.steps?.[0]?.views) || 0;
+            const steps = (funnel.steps || []).map((step, index) => {
+                const views = Number(step.views) || 0;
+                const pct = index === 0 || !first ? '' : ` <span class="text-muted">${Math.round((views / first) * 100)}%</span>`;
+                return `<div class="usage-bar-row"><span>${this.escHtml(step.label)}</span><span>${views}${pct}</span></div>`;
+            }).join('');
+            return `<div><h3 class="usage-heading">${this.escHtml(funnel.title)}</h3>${steps}</div>`;
+        }).join('')}</div>`;
+    }
+
+    usageBars(items, labelKey) {
+        const max = Math.max(1, ...items.map((item) => item.views || 0));
+        return `<div class="usage-bars">${items.map((item) => {
+            const width = Math.round(((item.views || 0) / max) * 100);
+            return `<div class="usage-bar-row"><span>${this.escHtml(String(item[labelKey]))}</span><span class="usage-bar"><span style="width:${width}%"></span></span><span>${item.views || 0}</span></div>`;
+        }).join('')}</div>`;
+    }
+
+    async loadUsage(period = 'month') {
+        this.usagePeriod = period;
         const container = document.getElementById('usageContent');
         if (!container) return;
-        document.querySelectorAll('#usage [data-usage-days]').forEach((btn) => {
-            const active = Number(btn.getAttribute('data-usage-days')) === Number(days);
+        document.querySelectorAll('#usage [data-usage-period]').forEach((btn) => {
+            const active = btn.getAttribute('data-usage-period') === period;
             btn.classList.toggle('btn-primary', active);
             btn.classList.toggle('btn-secondary', !active);
         });
         container.innerHTML = '<p class="text-muted">Laden…</p>';
         try {
-            const response = await fetch(`${this.apiBaseUrl}/admin/usage?days=${days}`, {
+            const response = await fetch(`${this.apiBaseUrl}/admin/usage?period=${encodeURIComponent(period)}`, {
                 headers: { Authorization: `Bearer ${this.token}` },
             });
             const data = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(data.message || data.error || 'Laden mislukt');
-            const rows = Array.isArray(data.screens) ? data.screens : [];
             const total = Number(data.total) || 0;
-            if (!rows.length) {
-                container.innerHTML = '<p class="text-muted">Nog geen gebruik gemeten. De telling start zodra de volgende app-versie is geïnstalleerd.</p>';
+            const previous = Number(data.previous_total) || 0;
+            const delta = previous === 0 ? null : Math.round(((total - previous) / previous) * 100);
+            const deltaText = delta == null
+                ? 'Geen vorige periode om mee te vergelijken.'
+                : `${delta > 0 ? delta + '% meer' : delta < 0 ? Math.abs(delta) + '% minder' : 'evenveel'} dan de periode ervoor.`;
+            const push = data.push || {};
+            const hours = Array.isArray(data.hours) ? data.hours : [];
+            const busiest = hours.reduce((best, row) => (row.views > (best?.views || 0) ? row : best), null);
+            const hourNote = busiest && busiest.views
+                ? `Drukste uur: ${String(busiest.hour).padStart(2, '0')}:00–${String(busiest.hour).padStart(2, '0')}:59.`
+                : '';
+            const groups = (data.groups || []).map((group) =>
+                `<p><strong>${this.escHtml(group.label)}:</strong> ${(group.items || []).map((item) => `${this.escHtml(item.label)} (${item.devices})`).join(' · ') || 'geen schermen'}</p>`
+            ).join('');
+            if (!total) {
+                container.innerHTML = '<p class="text-muted">Nog geen gebruik gemeten in deze periode. De telling start zodra de volgende app-versie is geïnstalleerd.</p>';
                 return;
             }
             container.innerHTML = `
-                <p class="section-description">${total} keer een scherm geopend in de laatste ${days} dagen. Apparaten telt elk toestel één keer per scherm.</p>
-                <div class="data-table-container">
-                    <table class="data-table">
-                        <thead><tr><th>Scherm</th><th>Keer geopend</th><th>Apparaten</th></tr></thead>
-                        <tbody>
-                            ${rows.map((row) => `<tr>
-                                <td>${this.escHtml(row.label || row.screen)}</td>
-                                <td>${Number(row.views) || 0}</td>
-                                <td>${Number(row.devices) || 0}</td>
-                            </tr>`).join('')}
-                        </tbody>
-                    </table>
+                <div class="stats-grid usage-stats">
+                    <div class="stat-card"><div class="stat-content"><h3>${total}</h3><p>Keer geopend</p></div></div>
+                    <div class="stat-card"><div class="stat-content"><h3>${Number(data.devices) || 0}</h3><p>Verschillende apparaten</p></div></div>
+                    <div class="stat-card"><div class="stat-content"><h3>${Number(push.devices) || 0}</h3><p>Via een melding (${Number(push.views) || 0} keer)</p></div></div>
+                </div>
+                <p class="section-description">${this.escHtml(data.label || '')}. ${this.escHtml(deltaText)} ${this.escHtml(hourNote)} Uniek is het aantal verschillende apparaten. Per week is het gemiddelde daarvan. Er worden geen namen opgeslagen.</p>
+                <h3 class="usage-heading">Onderdelen</h3>
+                ${this.usageTable(data.screens || [], true)}
+                <h3 class="usage-heading">Afgemaakt</h3>
+                ${this.usageFunnels(data.funnels || [])}
+                <h3 class="usage-heading">Per relatie met Holwert</h3>
+                ${groups || '<p class="text-muted">Nog geen ingelogd gebruik in deze periode.</p>'}
+                <h3 class="usage-heading">Functies</h3>
+                ${this.usageTable(data.actions || [], true)}
+                <div class="usage-split">
+                    <div>
+                        <h3 class="usage-heading">Dagen</h3>
+                        ${this.usageBars(data.weekdays || [], 'label')}
+                    </div>
+                    <div>
+                        <h3 class="usage-heading">Uren</h3>
+                        ${this.usageBars((data.hours || []).filter((row) => row.views > 0).map((row) => ({ ...row, label: String(row.hour).padStart(2, '0') + ':00' })), 'label')}
+                    </div>
+                </div>
+                <div class="usage-split">
+                    <div>
+                        <h3 class="usage-heading">Toestel</h3>
+                        ${this.usageTable((data.platforms || []).map((row) => ({ label: row.platform, views: row.views, devices: row.devices })))}
+                    </div>
+                    <div>
+                        <h3 class="usage-heading">App-versies</h3>
+                        ${this.usageTable((data.versions || []).map((row) => ({ label: row.version, views: row.views, devices: row.devices })))}
+                    </div>
                 </div>`;
         } catch (error) {
             container.innerHTML = `<p class="text-muted">${this.escHtml(error.message || 'Laden mislukt')}</p>`;
@@ -2209,6 +2279,9 @@ class HolwertAdmin {
         const labels = {
             resident: 'Inwoner',
             former_resident: 'Oud-inwoner',
+            entrepreneur: 'Ondernemer',
+            association: 'Vereniging',
+            visitor: 'Bezoeker',
             vacation_home: 'Vakantiewoning',
             interested: 'Geïnteresseerde',
             tourist: 'Toerist',
@@ -2222,6 +2295,9 @@ class HolwertAdmin {
             ['', 'Niet ingevuld'],
             ['resident', 'Inwoner'],
             ['former_resident', 'Oud-inwoner'],
+            ['entrepreneur', 'Ondernemer'],
+            ['association', 'Vereniging'],
+            ['visitor', 'Bezoeker'],
             ['vacation_home', 'Vakantiewoning'],
             ['interested', 'Geïnteresseerde'],
             ['tourist', 'Toerist'],

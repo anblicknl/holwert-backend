@@ -8306,7 +8306,7 @@ app.post('/api/admin/users', authenticateToken, requireAdmin, async (req, res) =
     const emailTrim = String(email).trim();
     const phoneTrim = phone != null && String(phone).trim() !== '' ? String(phone).trim().slice(0, 20) : null;
     const relRaw = relationship_with_holwert != null ? String(relationship_with_holwert).trim() : '';
-    const allowedRel = new Set(['resident', 'former_resident', 'vacation_home', 'interested', 'tourist']);
+    const allowedRel = new Set(['resident', 'former_resident', 'vacation_home', 'interested', 'tourist', 'entrepreneur', 'association', 'visitor']);
     const relVal = allowedRel.has(relRaw) ? relRaw : null;
 
     if (orgIdValid) {
@@ -11645,24 +11645,73 @@ app.post('/api/setup-mysql-database', async (req, res) => {
   }
 });
 
-const APP_USAGE_SCREENS = {
-  nieuws: 'Nieuws',
-  agenda: 'Agenda',
-  organisaties: 'Organisaties',
-  praktisch: 'Praktisch (afvalkalender)',
-  weer: 'Weer',
-  profiel: 'Profiel',
-  instellingen: 'Instellingen',
-  bewaard: 'Bewaarde berichten',
-  nieuwsbericht: 'Nieuwsbericht',
-  agendapunt: 'Agendapunt',
-  organisatie: 'Organisatiepagina',
-  peiling: 'Peiling',
-  pagina: 'Informatiepagina',
+const APP_USAGE_EVENTS = {
+  screen: {
+    nieuws: 'Nieuws',
+    agenda: 'Agenda',
+    organisaties: 'Organisaties',
+    praktisch: 'Praktisch (afvalkalender)',
+    weer: 'Weer',
+    profiel: 'Profiel',
+    instellingen: 'Instellingen',
+    bewaard: 'Bewaarde berichten',
+    nieuwsbericht: 'Nieuwsbericht',
+    agendapunt: 'Agendapunt',
+    organisatie: 'Organisatiepagina',
+    peiling: 'Peiling',
+    pagina: 'Informatiepagina',
+  },
+  action: {
+    zoeken_nieuws: 'Zoeken in nieuws',
+    filter_nieuws: 'Filter op nieuwsonderwerp',
+    filter_organisatie: 'Filter op organisatie in nieuws',
+    bewaren: 'Bericht bewaren',
+    bewaring_weg: 'Bewaren ongedaan',
+    delen_nieuws: 'Nieuws delen',
+    delen_agenda: 'Agenda delen',
+    voorlezen: 'Voorlezen',
+    reactie: 'Reactie op nieuws',
+    volgen: 'Organisatie volgen',
+    ontvolgen: 'Organisatie niet meer volgen',
+    stemmen: 'Stemmen op peiling',
+    pdf: 'PDF openen',
+    agenda_kalender: 'Agendapunt in kalender',
+    agenda_route: 'Route naar agendapunt',
+    afval_containers: 'Containers openklappen',
+    afval_oudpapier: 'Oud papier openklappen',
+    praktisch_bellen: 'Bellen vanuit Praktisch',
+    praktisch_website: 'Website vanuit Praktisch',
+    org_bellen: 'Organisatie bellen',
+    org_website: 'Organisatiewebsite',
+    org_whatsapp: 'Organisatie WhatsApp',
+    inloggen: 'Inloggen',
+    account: 'Account aanmaken',
+    push_nieuws: 'Push: nieuws',
+    push_agenda: 'Push: agenda',
+    push_peiling: 'Push: peiling',
+    push_praktisch: 'Push: praktisch',
+    push_organisatie: 'Push: organisatie',
+  },
 };
 
 let _appUsageReady = false;
 const appUsageRecent = new Map();
+
+function usageEventKind(name) {
+  if (Object.prototype.hasOwnProperty.call(APP_USAGE_EVENTS.screen, name)) return 'screen';
+  if (Object.prototype.hasOwnProperty.call(APP_USAGE_EVENTS.action, name)) return 'action';
+  return null;
+}
+
+function usagePlatform(req) {
+  const raw = String(req.headers['x-app-platform'] || '').trim().toLowerCase();
+  return raw === 'ios' || raw === 'android' ? raw : null;
+}
+
+function usageVersion(req) {
+  const raw = String(req.headers['x-app-version'] || '').trim().slice(0, 32);
+  return /^[\w.+-]{1,32}$/.test(raw) ? raw : null;
+}
 
 async function ensureAppUsageTable() {
   if (_appUsageReady) return;
@@ -11670,34 +11719,125 @@ async function ensureAppUsageTable() {
     CREATE TABLE IF NOT EXISTS app_screen_views (
       id INT AUTO_INCREMENT PRIMARY KEY,
       screen VARCHAR(40) NOT NULL,
+      kind VARCHAR(16) NOT NULL DEFAULT 'screen',
       user_id INT NULL,
       install_id VARCHAR(64) NULL,
+      platform VARCHAR(16) NULL,
+      app_version VARCHAR(32) NULL,
       viewed_on DATE NOT NULL,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       INDEX idx_app_usage_day (viewed_on, screen),
       INDEX idx_app_usage_install (install_id, screen, viewed_on)
     )
   `);
+  const alters = [
+    "ALTER TABLE app_screen_views ADD COLUMN kind VARCHAR(16) NOT NULL DEFAULT 'screen'",
+    'ALTER TABLE app_screen_views ADD COLUMN platform VARCHAR(16) NULL',
+    'ALTER TABLE app_screen_views ADD COLUMN app_version VARCHAR(32) NULL',
+    'ALTER TABLE app_screen_views ADD COLUMN audience VARCHAR(32) NULL',
+  ];
+  for (const sql of alters) {
+    try {
+      await executeQuery(sql);
+    } catch (error) {
+      const msg = String(error.message || '');
+      if (!/duplicate column/i.test(msg) && !msg.includes('1060')) {
+        console.warn('[app usage]', msg);
+      }
+    }
+  }
   _appUsageReady = true;
+}
+
+const USAGE_AUDIENCE_LABELS = {
+  resident: 'Inwoner',
+  former_resident: 'Oud-inwoner',
+  entrepreneur: 'Ondernemer',
+  association: 'Vereniging',
+  visitor: 'Bezoeker',
+  vacation_home: 'Vakantiewoning',
+  interested: 'Geïnteresseerde',
+  tourist: 'Toerist',
+  ingelogd: 'Ingelogd, relatie onbekend',
+  anoniem: 'Zonder account',
+};
+
+function usagePeriod(period) {
+  if (period === 'previous') {
+    return {
+      key: 'previous',
+      label: 'Vorige maand',
+      where: `viewed_on >= DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 1 MONTH), '%Y-%m-01') AND viewed_on < DATE_FORMAT(CURDATE(), '%Y-%m-01')`,
+      previousWhere: `viewed_on >= DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 2 MONTH), '%Y-%m-01') AND viewed_on < DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 1 MONTH), '%Y-%m-01')`,
+    };
+  }
+  if (period === 'quarter') {
+    return {
+      key: 'quarter',
+      label: 'Laatste 3 maanden',
+      where: `viewed_on >= DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 2 MONTH), '%Y-%m-01')`,
+      previousWhere: `viewed_on >= DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 5 MONTH), '%Y-%m-01') AND viewed_on < DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 2 MONTH), '%Y-%m-01')`,
+    };
+  }
+  return {
+    key: 'month',
+    label: 'Deze maand',
+    where: `viewed_on >= DATE_FORMAT(CURDATE(), '%Y-%m-01')`,
+    previousWhere: `viewed_on >= DATE_FORMAT(DATE_SUB(CURDATE(), INTERVAL 1 MONTH), '%Y-%m-01') AND viewed_on < DATE_FORMAT(CURDATE(), '%Y-%m-01')`,
+  };
+}
+
+function usageRows(result, catalog, weekly) {
+  const byKey = new Map();
+  for (const row of result.rows || []) {
+    byKey.set(row.screen, {
+      views: Number(row.views) || 0,
+      devices: Number(row.devices) || 0,
+    });
+  }
+  return Object.entries(catalog).map(([key, label]) => {
+    const stat = weekly.get(key) || { sum: 0, weeks: 0 };
+    return {
+      key,
+      label,
+      views: byKey.get(key)?.views || 0,
+      devices: byKey.get(key)?.devices || 0,
+      weekly: stat.weeks ? Math.round(stat.sum / stat.weeks) : 0,
+    };
+  }).sort((a, b) => b.devices - a.devices || b.views - a.views || a.label.localeCompare(b.label, 'nl'));
+}
+
+function usageWeeklyMap(rows, kind) {
+  const map = new Map();
+  for (const row of rows || []) {
+    if (row.kind !== kind) continue;
+    const current = map.get(row.screen) || { sum: 0, weeks: 0 };
+    current.sum += Number(row.devices) || 0;
+    current.weeks += 1;
+    map.set(row.screen, current);
+  }
+  return map;
 }
 
 app.post('/api/app/usage', async (req, res) => {
   try {
-    const screen = String(req.body?.screen || '').trim();
-    if (!Object.prototype.hasOwnProperty.call(APP_USAGE_SCREENS, screen)) {
-      return res.status(400).json({ error: 'Onbekend scherm' });
-    }
+    const name = String(req.body?.screen || req.body?.name || '').trim();
+    const kind = usageEventKind(name);
+    if (!kind) return res.status(400).json({ error: 'Onbekend gebruik' });
+    const requested = String(req.body?.kind || '').trim();
+    if (requested && requested !== kind) return res.status(400).json({ error: 'Onbekend gebruik' });
     const installId = String(req.body?.install_id || '').trim().slice(0, 64);
     if (!/^[A-Za-z0-9_-]{8,64}$/.test(installId)) {
       return res.status(400).json({ error: 'Ongeldig apparaat' });
     }
-    const key = `${installId}:${screen}`;
+    const key = `${installId}:${kind}:${name}`;
     const now = Date.now();
-    if (now - (appUsageRecent.get(key) || 0) < 20000) {
+    const wait = kind === 'action' ? 8000 : 20000;
+    if (now - (appUsageRecent.get(key) || 0) < wait) {
       return res.json({ counted: false });
     }
     appUsageRecent.set(key, now);
-    if (appUsageRecent.size > 4000) {
+    if (appUsageRecent.size > 5000) {
       const cutoff = now - 60000;
       for (const [seenKey, seenAt] of appUsageRecent) {
         if (seenAt < cutoff) appUsageRecent.delete(seenKey);
@@ -11705,9 +11845,23 @@ app.post('/api/app/usage', async (req, res) => {
     }
     await ensureAppUsageTable();
     const userId = readOptionalUserId(req);
+    let audience = 'anoniem';
+    if (userId) {
+      try {
+        const relRow = await executeQuery(
+          'SELECT relationship_with_holwert FROM users WHERE id = ? LIMIT 1',
+          [userId]
+        );
+        const rel = String(relRow.rows?.[0]?.relationship_with_holwert || '').trim();
+        audience = rel || 'ingelogd';
+      } catch (_) {
+        audience = 'ingelogd';
+      }
+    }
     await executeQuery(
-      'INSERT INTO app_screen_views (screen, user_id, install_id, viewed_on) VALUES (?, ?, ?, CURDATE())',
-      [screen, userId, installId]
+      `INSERT INTO app_screen_views (screen, kind, user_id, install_id, platform, app_version, audience, viewed_on)
+       VALUES (?, ?, NULL, ?, ?, ?, ?, CURDATE())`,
+      [name, kind, installId, usagePlatform(req), usageVersion(req), audience]
     );
     res.json({ counted: true });
   } catch (error) {
@@ -11719,24 +11873,124 @@ app.post('/api/app/usage', async (req, res) => {
 app.get('/api/admin/usage', authenticateToken, requireAdmin, async (req, res) => {
   try {
     await ensureAppUsageTable();
-    let days = parseInt(req.query.days, 10);
-    if (!Number.isFinite(days)) days = 30;
-    days = Math.min(90, Math.max(1, days));
-    const result = await executeQuery(
-      `SELECT screen, COUNT(*) AS views, COUNT(DISTINCT install_id) AS devices
-       FROM app_screen_views
-       WHERE viewed_on >= DATE_SUB(CURDATE(), INTERVAL ${days} DAY)
-       GROUP BY screen
-       ORDER BY views DESC, screen ASC`
-    );
-    const screens = (result.rows || []).map((row) => ({
-      screen: row.screen,
-      label: APP_USAGE_SCREENS[row.screen] || row.screen,
-      views: Number(row.views) || 0,
-      devices: Number(row.devices) || 0,
-    }));
-    const total = screens.reduce((sum, row) => sum + row.views, 0);
-    res.json({ days, total, screens });
+    const period = usagePeriod(String(req.query.period || 'month'));
+    const where = period.where;
+    const [totals, previous, screens, actions, weekly, platforms, versions, hours, weekdays, pushRow, groups] = await Promise.all([
+      executeQuery(
+        `SELECT COUNT(*) AS views,
+                COUNT(DISTINCT install_id) AS devices,
+                SUM(audience IS NOT NULL AND audience <> 'anoniem') AS logged_in,
+                SUM(audience IS NULL OR audience = 'anoniem') AS anonymous
+         FROM app_screen_views WHERE ${where}`
+      ),
+      executeQuery(`SELECT COUNT(*) AS views FROM app_screen_views WHERE ${period.previousWhere}`),
+      executeQuery(
+        `SELECT screen, COUNT(*) AS views, COUNT(DISTINCT install_id) AS devices
+         FROM app_screen_views WHERE ${where} AND kind = 'screen' GROUP BY screen`
+      ),
+      executeQuery(
+        `SELECT screen, COUNT(*) AS views, COUNT(DISTINCT install_id) AS devices
+         FROM app_screen_views WHERE ${where} AND kind = 'action' GROUP BY screen`
+      ),
+      executeQuery(
+        `SELECT screen, kind, COUNT(DISTINCT install_id) AS devices
+         FROM app_screen_views WHERE ${where}
+         GROUP BY screen, kind, YEARWEEK(viewed_on, 3)`
+      ),
+      executeQuery(
+        `SELECT COALESCE(platform, 'onbekend') AS platform, COUNT(*) AS views, COUNT(DISTINCT install_id) AS devices
+         FROM app_screen_views WHERE ${where} GROUP BY platform ORDER BY views DESC`
+      ),
+      executeQuery(
+        `SELECT COALESCE(app_version, 'onbekend') AS version, COUNT(*) AS views, COUNT(DISTINCT install_id) AS devices
+         FROM app_screen_views WHERE ${where} GROUP BY app_version ORDER BY views DESC LIMIT 8`
+      ),
+      executeQuery(
+        `SELECT HOUR(created_at) AS hour, COUNT(*) AS views
+         FROM app_screen_views WHERE ${where} AND kind = 'screen' GROUP BY HOUR(created_at)`
+      ),
+      executeQuery(
+        `SELECT DAYOFWEEK(created_at) AS weekday, COUNT(*) AS views
+         FROM app_screen_views WHERE ${where} AND kind = 'screen' GROUP BY DAYOFWEEK(created_at)`
+      ),
+      executeQuery(
+        `SELECT COUNT(*) AS views, COUNT(DISTINCT install_id) AS devices
+         FROM app_screen_views WHERE ${where} AND screen LIKE 'push_%'`
+      ),
+      executeQuery(
+        `SELECT COALESCE(audience, 'anoniem') AS audience, screen, COUNT(*) AS views, COUNT(DISTINCT install_id) AS devices
+         FROM app_screen_views WHERE ${where} AND kind = 'screen'
+         GROUP BY audience, screen`
+      ),
+    ]);
+    const totalRow = totals.rows?.[0] || {};
+    const hourMap = new Map((hours.rows || []).map((row) => [Number(row.hour), Number(row.views) || 0]));
+    const weekdayMap = new Map((weekdays.rows || []).map((row) => [Number(row.weekday), Number(row.views) || 0]));
+    const weekdayLabels = ['', 'zondag', 'maandag', 'dinsdag', 'woensdag', 'donderdag', 'vrijdag', 'zaterdag'];
+    const screenRows = usageRows(screens, APP_USAGE_EVENTS.screen, usageWeeklyMap(weekly.rows, 'screen'));
+    const actionRows = usageRows(actions, APP_USAGE_EVENTS.action, usageWeeklyMap(weekly.rows, 'action'));
+    const byKey = (rows, key) => rows.find((row) => row.key === key)?.views || 0;
+    const funnel = (title, steps) => ({
+      title,
+      steps: steps.map(([source, key, label]) => ({
+        label,
+        views: byKey(source === 'screen' ? screenRows : actionRows, key),
+      })),
+    });
+    const grouped = new Map();
+    for (const row of groups.rows || []) {
+      const key = String(row.audience || 'anoniem');
+      const list = grouped.get(key) || [];
+      list.push({
+        label: APP_USAGE_EVENTS.screen[row.screen] || row.screen,
+        views: Number(row.views) || 0,
+        devices: Number(row.devices) || 0,
+      });
+      grouped.set(key, list);
+    }
+    const audienceOrder = ['resident', 'former_resident', 'entrepreneur', 'association', 'visitor', 'vacation_home', 'interested', 'tourist', 'ingelogd', 'anoniem'];
+    res.json({
+      period: period.key,
+      label: period.label,
+      total: Number(totalRow.views) || 0,
+      devices: Number(totalRow.devices) || 0,
+      logged_in: Number(totalRow.logged_in) || 0,
+      anonymous: Number(totalRow.anonymous) || 0,
+      previous_total: Number(previous.rows?.[0]?.views) || 0,
+      screens: screenRows,
+      actions: actionRows,
+      push: {
+        views: Number(pushRow.rows?.[0]?.views) || 0,
+        devices: Number(pushRow.rows?.[0]?.devices) || 0,
+      },
+      funnels: [
+        funnel('Nieuws', [['screen', 'nieuws', 'Nieuws geopend'], ['screen', 'nieuwsbericht', 'Bericht bekeken'], ['action', 'bewaren', 'Bewaard'], ['action', 'delen_nieuws', 'Gedeeld']]),
+        funnel('Agenda', [['screen', 'agenda', 'Agenda geopend'], ['screen', 'agendapunt', 'Activiteit bekeken'], ['action', 'agenda_kalender', 'In de kalender'], ['action', 'agenda_route', 'Route geopend']]),
+        funnel('Peiling', [['screen', 'peiling', 'Peiling geopend'], ['action', 'stemmen', 'Gestemd']]),
+        funnel('Praktisch', [['screen', 'praktisch', 'Pagina geopend'], ['action', 'afval_containers', 'Containers bekeken'], ['action', 'afval_oudpapier', 'Oud papier bekeken']]),
+      ],
+      groups: audienceOrder
+        .filter((key) => grouped.has(key))
+        .map((key) => ({
+          label: USAGE_AUDIENCE_LABELS[key] || key,
+          items: grouped.get(key).sort((a, b) => b.devices - a.devices || b.views - a.views).slice(0, 4),
+        })),
+      platforms: (platforms.rows || []).map((row) => ({
+        platform: row.platform === 'ios' ? 'iOS' : row.platform === 'android' ? 'Android' : 'Onbekend',
+        views: Number(row.views) || 0,
+        devices: Number(row.devices) || 0,
+      })),
+      versions: (versions.rows || []).map((row) => ({
+        version: row.version,
+        views: Number(row.views) || 0,
+        devices: Number(row.devices) || 0,
+      })),
+      hours: Array.from({ length: 24 }, (_, hour) => ({ hour, views: hourMap.get(hour) || 0 })),
+      weekdays: [2, 3, 4, 5, 6, 7, 1].map((day) => ({
+        label: weekdayLabels[day],
+        views: weekdayMap.get(day) || 0,
+      })),
+    });
   } catch (error) {
     console.error('GET /api/admin/usage error:', error);
     res.status(500).json({ error: 'Gebruik laden mislukt', message: error.message });

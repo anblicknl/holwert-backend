@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Holwert Dorpsapp - Admin Panel</title>
-    <link rel="stylesheet" href="styles.css?v=20261204-polls-cards">
+    <link rel="stylesheet" href="styles.css?v=20261210-usage2">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
 </head>
 <body class="admin-login-open">
@@ -152,11 +152,12 @@
                 <div class="section-header">
                     <h2><i class="fas fa-chart-line"></i> Gebruik</h2>
                     <div class="action-buttons">
-                        <button type="button" class="btn btn-secondary" data-usage-days="7">7 dagen</button>
-                        <button type="button" class="btn btn-primary" data-usage-days="30">30 dagen</button>
+                        <button type="button" class="btn btn-primary" data-usage-period="month">Deze maand</button>
+                        <button type="button" class="btn btn-secondary" data-usage-period="previous">Vorige maand</button>
+                        <button type="button" class="btn btn-secondary" data-usage-period="quarter">3 maanden</button>
                     </div>
                 </div>
-                <p class="section-description">Welke schermen en functies in de app worden geopend. Praktisch is de pagina met de afvalkalender. Weer is het aparte weerscherm.</p>
+                <p class="section-description">Per functie: hoe vaak hij wordt geopend en door hoeveel verschillende apparaten per week. Ook of iets wordt afgemaakt, of de app via een melding opent, en het gebruik per relatie met Holwert. Anoniem, zonder namen, in de eigen database. De telling start met de volgende app-versie.</p>
                 <div id="usageContent"></div>
             </section>
 
@@ -751,7 +752,7 @@
     </script>
     <!-- Cache-busting query parameter zodat nieuwe app.js altijd wordt opgehaald -->
     <script src="profile-blocks-ui.js?v=20260918-header-icon"></script>
-    <script src="app.js?v=20261210-usage"></script>
+    <script src="app.js?v=20261210-usage2"></script>
     <script src="polls.js?v=20261204-polls-cards"></script>
 </body>
 </html>
