@@ -662,6 +662,12 @@ class HolwertAdmin {
         });
 
         this.initSidebarToggle();
+        document.querySelectorAll('#usage [data-usage-days]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const days = parseInt(btn.getAttribute('data-usage-days'), 10);
+                this.loadUsage(Number.isFinite(days) ? days : 30);
+            });
+        });
 
         // Praktisch (tegels) - nieuw item
         const addPracticalBtn = document.getElementById('addPracticalBtn');
@@ -1169,6 +1175,50 @@ class HolwertAdmin {
             case 'content-pages':
                 this.loadContentPages();
                 break;
+            case 'usage':
+                this.loadUsage(this.usageDays || 30);
+                break;
+        }
+    }
+
+    async loadUsage(days = 30) {
+        this.usageDays = days;
+        const container = document.getElementById('usageContent');
+        if (!container) return;
+        document.querySelectorAll('#usage [data-usage-days]').forEach((btn) => {
+            const active = Number(btn.getAttribute('data-usage-days')) === Number(days);
+            btn.classList.toggle('btn-primary', active);
+            btn.classList.toggle('btn-secondary', !active);
+        });
+        container.innerHTML = '<p class="text-muted">Laden…</p>';
+        try {
+            const response = await fetch(`${this.apiBaseUrl}/admin/usage?days=${days}`, {
+                headers: { Authorization: `Bearer ${this.token}` },
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.message || data.error || 'Laden mislukt');
+            const rows = Array.isArray(data.screens) ? data.screens : [];
+            const total = Number(data.total) || 0;
+            if (!rows.length) {
+                container.innerHTML = '<p class="text-muted">Nog geen gebruik gemeten. De telling start zodra de volgende app-versie is geïnstalleerd.</p>';
+                return;
+            }
+            container.innerHTML = `
+                <p class="section-description">${total} keer een scherm geopend in de laatste ${days} dagen. Apparaten telt elk toestel één keer per scherm.</p>
+                <div class="data-table-container">
+                    <table class="data-table">
+                        <thead><tr><th>Scherm</th><th>Keer geopend</th><th>Apparaten</th></tr></thead>
+                        <tbody>
+                            ${rows.map((row) => `<tr>
+                                <td>${this.escHtml(row.label || row.screen)}</td>
+                                <td>${Number(row.views) || 0}</td>
+                                <td>${Number(row.devices) || 0}</td>
+                            </tr>`).join('')}
+                        </tbody>
+                    </table>
+                </div>`;
+        } catch (error) {
+            container.innerHTML = `<p class="text-muted">${this.escHtml(error.message || 'Laden mislukt')}</p>`;
         }
     }
 
@@ -2155,6 +2205,33 @@ class HolwertAdmin {
         return this.inferOrgLinkForUser(user) != null;
     }
 
+    relationshipLabel(user) {
+        const labels = {
+            resident: 'Inwoner',
+            former_resident: 'Oud-inwoner',
+            vacation_home: 'Vakantiewoning',
+            interested: 'Geïnteresseerde',
+            tourist: 'Toerist',
+        };
+        const key = String(user?.relationship_with_holwert || '').trim();
+        return labels[key] || (key ? key : 'Niet ingevuld');
+    }
+
+    relationshipOptionsHtml(selected) {
+        const options = [
+            ['', 'Niet ingevuld'],
+            ['resident', 'Inwoner'],
+            ['former_resident', 'Oud-inwoner'],
+            ['vacation_home', 'Vakantiewoning'],
+            ['interested', 'Geïnteresseerde'],
+            ['tourist', 'Toerist'],
+        ];
+        const current = String(selected || '').trim();
+        return options.map(([value, label]) =>
+            `<option value="${value}" ${current === value ? 'selected' : ''}>${label}</option>`
+        ).join('');
+    }
+
     /** Label voor rol-kolom: onderscheid org-dashboard vs app-inwoner vs beheerder. */
     userRoleLabel(user) {
         if (this.isOrgDashboardUser(user)) return 'organisatie';
@@ -2221,11 +2298,23 @@ class HolwertAdmin {
         }
 
         const showOrgColumn = this.currentUsersTab === 'organisatie-inlog';
+        const showRelation = !showOrgColumn;
         const orgHeader = showOrgColumn ? '<th>Organisatie</th>' : '';
         const orgCell = (user) =>
             showOrgColumn ? `<td>${this.formatUserOrganizationCell(user)}</td>` : '';
+        const relationCounts = showRelation
+            ? users.reduce((acc, user) => {
+                const label = this.relationshipLabel(user);
+                acc[label] = (acc[label] || 0) + 1;
+                return acc;
+            }, {})
+            : null;
+        const relationSummary = relationCounts
+            ? `<p class="section-description">Relatie met Holwert: ${Object.entries(relationCounts).map(([label, count]) => `${this.escHtml(label)} ${count}`).join(' · ')}</p>`
+            : '';
 
         container.innerHTML = `
+            ${relationSummary}
             <!-- Desktop Table View -->
             <div class="data-table-container desktop-view">
                 <table class="data-table">
@@ -2235,7 +2324,7 @@ class HolwertAdmin {
                             <th>Naam</th>
                             ${orgHeader}
                             <th>Aangemeld</th>
-                            <th>Rol</th>
+                            <th>${showRelation ? 'Relatie' : 'Rol'}</th>
                             <th>Status</th>
                             <th>Acties</th>
                         </tr>
@@ -2261,8 +2350,8 @@ class HolwertAdmin {
                                 ${orgCell(user)}
                                 <td title="${user.created_at ? this.escHtml(String(user.created_at)) : ''}">${this.formatUserRegisteredAt(user.created_at)}</td>
                                 <td>
-                                    <span class="role-badge role-${this.userRoleLabel(user)}" data-user-action="role" data-user-id="${user.id}" style="cursor: pointer;" title="Klik om rol te wijzigen">
-                                        ${this.userRoleLabel(user)}
+                                    <span class="role-badge role-${this.userRoleLabel(user)}" data-user-action="role" data-user-id="${user.id}" style="cursor: pointer;" title="${showRelation ? 'Relatie met Holwert' : 'Klik om rol te wijzigen'}">
+                                        ${showRelation ? this.escHtml(this.relationshipLabel(user)) : this.userRoleLabel(user)}
                                     </span>
                                 </td>
                                 <td>
@@ -2309,8 +2398,8 @@ class HolwertAdmin {
                                 <div class="text-muted" style="font-size:0.85rem;margin-top:2px;">Aangemeld: ${this.formatUserRegisteredAt(user.created_at)}</div>
                                 ${showOrgColumn ? `<div class="user-org-mobile">${this.formatUserOrganizationCell(user)}</div>` : ''}
                                 <div class="user-badges">
-                                    <span class="role-badge role-${this.userRoleLabel(user)}" data-user-action="role" data-user-id="${user.id}" style="cursor: pointer;" title="Klik om rol te wijzigen">
-                                        ${this.userRoleLabel(user)}
+                                    <span class="role-badge role-${this.userRoleLabel(user)}" data-user-action="role" data-user-id="${user.id}" style="cursor: pointer;" title="${showRelation ? 'Relatie met Holwert' : 'Klik om rol te wijzigen'}">
+                                        ${showRelation ? this.escHtml(this.relationshipLabel(user)) : this.userRoleLabel(user)}
                                     </span>
                                     <span class="status-badge status-${user.is_active ? 'active' : 'inactive'}" data-user-action="status" data-user-id="${user.id}" data-user-active="${user.is_active ? 1 : 0}" style="cursor: pointer;" title="Klik om status te wijzigen">
                                         ${user.is_active ? 'Actief' : 'Inactief'}
@@ -8260,8 +8349,12 @@ class HolwertAdmin {
                                     <span>${user.phone || 'Niet opgegeven'}</span>
                                 </div>
                                 <div class="detail-row">
-                                    <label>Rol:</label>
-                                    <span class="role-badge role-${user.role}">${user.role}</span>
+                                    <label>Relatie met Holwert:</label>
+                                    <span>${this.escHtml(this.relationshipLabel(user))}</span>
+                                </div>
+                                <div class="detail-row">
+                                    <label>Accountrol:</label>
+                                    <span class="role-badge role-${user.role}">${this.escHtml(this.userRoleLabel(user))}</span>
                                 </div>
                                 <div class="detail-row">
                                     <label>Status:</label>
@@ -8397,6 +8490,13 @@ class HolwertAdmin {
                                 ${this.buildOrganizationSelectHtml(orgSelectId)}
                             </select>
                             <span class="form-hint">Voor dashboard-inlog: juiste organisatie kiezen en rol «Gebruiker» laten staan.</span>
+                        </div>
+                        <div class="form-group">
+                            <label for="editRelationship">Relatie met Holwert</label>
+                            <select id="editRelationship" name="relationship_with_holwert">
+                                ${this.relationshipOptionsHtml(user.relationship_with_holwert)}
+                            </select>
+                            <span class="form-hint">Dit vult iemand in bij het aanmaken van een app-account: inwoner, oud-inwoner, vakantiewoning, geïnteresseerde of toerist.</span>
                         </div>
                         ${isSuperAdmin ? `
                         <div class="form-group">
@@ -8568,7 +8668,8 @@ class HolwertAdmin {
                 phone: formData.get('phone') || null,
                 role: formData.get('role'),
                 is_active: formData.get('is_active') === 'true',
-                profile_image_url: profileImageUrl
+                profile_image_url: profileImageUrl,
+                relationship_with_holwert: document.getElementById('editRelationship')?.value || null
             };
             const newPassword = String(document.getElementById('editPassword')?.value || '');
             if (newPassword.trim()) {

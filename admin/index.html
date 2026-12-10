@@ -92,6 +92,10 @@
                     <i class="fas fa-tachometer-alt"></i>
                     <span>Dashboard</span>
                 </li>
+                <li class="nav-item" data-section="usage">
+                    <i class="fas fa-chart-line"></i>
+                    <span>Gebruik</span>
+                </li>
                 <li class="nav-item" data-section="users">
                     <i class="fas fa-users"></i>
                     <span>Gebruikers</span>
@@ -144,6 +148,18 @@
         <!-- Main Content -->
         <main class="main-content">
             <!-- Dashboard Section -->
+            <section id="usage" class="content-section">
+                <div class="section-header">
+                    <h2><i class="fas fa-chart-line"></i> Gebruik</h2>
+                    <div class="action-buttons">
+                        <button type="button" class="btn btn-secondary" data-usage-days="7">7 dagen</button>
+                        <button type="button" class="btn btn-primary" data-usage-days="30">30 dagen</button>
+                    </div>
+                </div>
+                <p class="section-description">Welke schermen en functies in de app worden geopend. Praktisch is de pagina met de afvalkalender. Weer is het aparte weerscherm.</p>
+                <div id="usageContent"></div>
+            </section>
+
             <section id="dashboard" class="content-section active">
                 <div class="section-header">
                     <h2><i class="fas fa-tachometer-alt"></i> Dashboard</h2>
@@ -735,7 +751,7 @@
     </script>
     <!-- Cache-busting query parameter zodat nieuwe app.js altijd wordt opgehaald -->
     <script src="profile-blocks-ui.js?v=20260918-header-icon"></script>
-    <script src="app.js?v=20261209-superadmin-password"></script>
+    <script src="app.js?v=20261210-usage"></script>
     <script src="polls.js?v=20261204-polls-cards"></script>
 </body>
 </html>

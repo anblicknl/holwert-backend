@@ -11645,6 +11645,104 @@ app.post('/api/setup-mysql-database', async (req, res) => {
   }
 });
 
+const APP_USAGE_SCREENS = {
+  nieuws: 'Nieuws',
+  agenda: 'Agenda',
+  organisaties: 'Organisaties',
+  praktisch: 'Praktisch (afvalkalender)',
+  weer: 'Weer',
+  profiel: 'Profiel',
+  instellingen: 'Instellingen',
+  bewaard: 'Bewaarde berichten',
+  nieuwsbericht: 'Nieuwsbericht',
+  agendapunt: 'Agendapunt',
+  organisatie: 'Organisatiepagina',
+  peiling: 'Peiling',
+  pagina: 'Informatiepagina',
+};
+
+let _appUsageReady = false;
+const appUsageRecent = new Map();
+
+async function ensureAppUsageTable() {
+  if (_appUsageReady) return;
+  await executeQuery(`
+    CREATE TABLE IF NOT EXISTS app_screen_views (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      screen VARCHAR(40) NOT NULL,
+      user_id INT NULL,
+      install_id VARCHAR(64) NULL,
+      viewed_on DATE NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_app_usage_day (viewed_on, screen),
+      INDEX idx_app_usage_install (install_id, screen, viewed_on)
+    )
+  `);
+  _appUsageReady = true;
+}
+
+app.post('/api/app/usage', async (req, res) => {
+  try {
+    const screen = String(req.body?.screen || '').trim();
+    if (!Object.prototype.hasOwnProperty.call(APP_USAGE_SCREENS, screen)) {
+      return res.status(400).json({ error: 'Onbekend scherm' });
+    }
+    const installId = String(req.body?.install_id || '').trim().slice(0, 64);
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(installId)) {
+      return res.status(400).json({ error: 'Ongeldig apparaat' });
+    }
+    const key = `${installId}:${screen}`;
+    const now = Date.now();
+    if (now - (appUsageRecent.get(key) || 0) < 20000) {
+      return res.json({ counted: false });
+    }
+    appUsageRecent.set(key, now);
+    if (appUsageRecent.size > 4000) {
+      const cutoff = now - 60000;
+      for (const [seenKey, seenAt] of appUsageRecent) {
+        if (seenAt < cutoff) appUsageRecent.delete(seenKey);
+      }
+    }
+    await ensureAppUsageTable();
+    const userId = readOptionalUserId(req);
+    await executeQuery(
+      'INSERT INTO app_screen_views (screen, user_id, install_id, viewed_on) VALUES (?, ?, ?, CURDATE())',
+      [screen, userId, installId]
+    );
+    res.json({ counted: true });
+  } catch (error) {
+    console.error('POST /api/app/usage error:', error);
+    res.status(500).json({ error: 'Gebruik niet geteld' });
+  }
+});
+
+app.get('/api/admin/usage', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    await ensureAppUsageTable();
+    let days = parseInt(req.query.days, 10);
+    if (!Number.isFinite(days)) days = 30;
+    days = Math.min(90, Math.max(1, days));
+    const result = await executeQuery(
+      `SELECT screen, COUNT(*) AS views, COUNT(DISTINCT install_id) AS devices
+       FROM app_screen_views
+       WHERE viewed_on >= DATE_SUB(CURDATE(), INTERVAL ${days} DAY)
+       GROUP BY screen
+       ORDER BY views DESC, screen ASC`
+    );
+    const screens = (result.rows || []).map((row) => ({
+      screen: row.screen,
+      label: APP_USAGE_SCREENS[row.screen] || row.screen,
+      views: Number(row.views) || 0,
+      devices: Number(row.devices) || 0,
+    }));
+    const total = screens.reduce((sum, row) => sum + row.views, 0);
+    res.json({ days, total, screens });
+  } catch (error) {
+    console.error('GET /api/admin/usage error:', error);
+    res.status(500).json({ error: 'Gebruik laden mislukt', message: error.message });
+  }
+});
+
 const { registerPollRoutes } = require('./polls');
 registerPollRoutes(app, {
   executeQuery,
