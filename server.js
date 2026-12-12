@@ -5824,6 +5824,10 @@ app.post('/api/admin/organizations/:id/profile-blocks', authenticateToken, requi
     const finalTitle = String(title || orgProfileBlocks.defaultTitleForType(block_type)).trim().slice(0, 255);
     if (!finalTitle) return res.status(400).json({ error: 'Titel is verplicht' });
     const normalized = orgProfileBlocks.normalizeBlockData(block_type, data ?? orgProfileBlocks.defaultDataForType(block_type));
+    if (block_type === 'download') {
+      const pdfError = orgProfileBlocks.downloadBlockError(normalized);
+      if (pdfError) return res.status(400).json({ error: pdfError });
+    }
     const countRes = await executeQuery(
       'SELECT COUNT(*) AS total FROM organization_profile_blocks WHERE organization_id = ?',
       [orgId]
@@ -5869,8 +5873,13 @@ app.put('/api/admin/organizations/:id/profile-blocks/:blockId', authenticateToke
       params.push(finalTitle);
     }
     if (data !== undefined) {
+      const normalized = orgProfileBlocks.normalizeBlockData(blockType, data);
+      if (blockType === 'download') {
+        const pdfError = orgProfileBlocks.downloadBlockError(normalized);
+        if (pdfError) return res.status(400).json({ error: pdfError });
+      }
       sets.push('data_json = ?');
-      params.push(JSON.stringify(orgProfileBlocks.normalizeBlockData(blockType, data)));
+      params.push(JSON.stringify(normalized));
     }
     if (is_visible !== undefined) {
       sets.push('is_visible = ?');
@@ -8726,6 +8735,10 @@ app.post('/api/org/profile-blocks', authenticateToken, requireOrgPortal, async (
     const finalTitle = String(title || orgProfileBlocks.defaultTitleForType(block_type)).trim().slice(0, 255);
     if (!finalTitle) return res.status(400).json({ error: 'Titel is verplicht' });
     const normalized = orgProfileBlocks.normalizeBlockData(block_type, data ?? orgProfileBlocks.defaultDataForType(block_type));
+    if (block_type === 'download') {
+      const pdfError = orgProfileBlocks.downloadBlockError(normalized);
+      if (pdfError) return res.status(400).json({ error: pdfError });
+    }
     const countRes = await executeQuery(
       'SELECT COUNT(*) AS total FROM organization_profile_blocks WHERE organization_id = ?',
       [orgId]
@@ -8771,8 +8784,13 @@ app.put('/api/org/profile-blocks/:id', authenticateToken, requireOrgPortal, asyn
       params.push(finalTitle);
     }
     if (data !== undefined) {
+      const normalized = orgProfileBlocks.normalizeBlockData(blockType, data);
+      if (blockType === 'download') {
+        const pdfError = orgProfileBlocks.downloadBlockError(normalized);
+        if (pdfError) return res.status(400).json({ error: pdfError });
+      }
       sets.push('data_json = ?');
-      params.push(JSON.stringify(orgProfileBlocks.normalizeBlockData(blockType, data)));
+      params.push(JSON.stringify(normalized));
     }
     if (is_visible !== undefined) {
       sets.push('is_visible = ?');
@@ -10847,7 +10865,10 @@ app.get('/api/organizations/:id/profile-blocks', async (req, res) => {
        ORDER BY sort_order ASC, id ASC`,
         [orgId]
       );
-      const blocks = orgProfileBlocks.enrichBlocksForPublic(result.rows || []);
+      const blocks = orgProfileBlocks.enrichBlocksForPublic(result.rows || []).map((block) => {
+        if (block.block_type !== 'download' || !block.data?.pdf_url) return block;
+        return { ...block, data: { ...block.data, pdf_url: publicHostedPdfUrl(block.data.pdf_url) } };
+      });
       const response = { blocks };
       setCache(cacheKey, response, 60 * 1000);
       return response;

@@ -228,6 +228,15 @@
                 return profileBlockContentShell('fa-bullhorn', 'Mededeling', 'Korte melding, optioneel met einddatum.', `
                     <div class="form-group"><label>Mededeling</label><textarea id="pb_text" rows="4" maxlength="500">${esc(data?.text || '')}</textarea></div>
                     <div class="form-group"><label>Tot en met (optioneel)</label><input type="date" id="pb_until" value="${esc(data?.until || '')}"><p class="form-hint">Na deze datum verdwijnt de mededeling automatisch uit de app.</p></div>`);
+            case 'download':
+                return profileBlockContentShell('fa-file-pdf', 'Download', 'Een PDF die bezoekers in de app kunnen openen, bijvoorbeeld een programmaboekje of folder.', `
+                    <div class="form-group">
+                        <label for="pb_pdf">PDF-bestand</label>
+                        <input type="file" id="pb_pdf" accept="application/pdf,.pdf">
+                        <p class="form-hint">Alleen PDF, maximaal 15 MB. De titel hierboven is de naam van het blok in de app.</p>
+                        ${data?.pdf_url ? `<p class="form-hint">Huidige PDF: <a href="${esc(data.pdf_url)}" target="_blank" rel="noopener">bekijken</a></p>` : ''}
+                        <input type="hidden" id="pb_pdf_url" value="${esc(data?.pdf_url || '')}">
+                    </div>`);
             default:
                 return '<p class="form-hint">Onbekend bloktype.</p>';
         }
@@ -353,6 +362,10 @@
                     text: overlay.querySelector('#pb_text')?.value?.trim() || '',
                     until: overlay.querySelector('#pb_until')?.value || '',
                 };
+            case 'download':
+                return {
+                    pdf_url: overlay.querySelector('#pb_pdf_url')?.value?.trim() || '',
+                };
             default:
                 return {};
         }
@@ -372,6 +385,7 @@
             { id: 'team', label: 'Team / bestuur' },
             { id: 'links', label: 'Handige links' },
             { id: 'notice', label: 'Mededeling' },
+            { id: 'download', label: 'Download' },
         ];
         const meta = {
             block_types: Array.isArray(rawMeta?.block_types) && rawMeta.block_types.length ? rawMeta.block_types : fallbackTypes,
@@ -454,17 +468,37 @@
                 return;
             }
             const blockType = existing?.block_type || overlay.querySelector('#pb_block_type')?.value;
-            const payload = {
-                title,
-                data: collectProfileBlockData(overlay, blockType),
-                is_visible: overlay.querySelector('#pb_visible')?.checked !== false,
-            };
-            if (!existing) payload.block_type = blockType;
+            const saveBtn = overlay.querySelector('#pb_save_btn');
+            if (saveBtn) saveBtn.disabled = true;
             try {
+                let data = collectProfileBlockData(overlay, blockType);
+                if (blockType === 'download') {
+                    const file = overlay.querySelector('#pb_pdf')?.files?.[0];
+                    if (file) {
+                        if (file.type && file.type !== 'application/pdf') {
+                            throw new Error('Alleen PDF-bestanden zijn toegestaan.');
+                        }
+                        if (typeof options.uploadPdf !== 'function') {
+                            throw new Error('PDF-upload is niet beschikbaar');
+                        }
+                        const uploaded = await options.uploadPdf(file);
+                        if (!uploaded) throw new Error('PDF-upload mislukt');
+                        data = { pdf_url: uploaded };
+                    }
+                    if (!data?.pdf_url) throw new Error('Kies een PDF-bestand.');
+                }
+                const payload = {
+                    title,
+                    data,
+                    is_visible: overlay.querySelector('#pb_visible')?.checked !== false,
+                };
+                if (!existing) payload.block_type = blockType;
                 await onSave(payload);
                 close();
             } catch (err) {
                 alert(err.message || 'Opslaan mislukt');
+            } finally {
+                if (saveBtn) saveBtn.disabled = false;
             }
         });
     }

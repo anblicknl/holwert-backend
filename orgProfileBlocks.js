@@ -11,6 +11,7 @@ const ORG_PROFILE_BLOCK_TYPES = [
   'team',
   'links',
   'notice',
+  'download',
 ];
 
 const BLOCK_TYPE_LABELS = {
@@ -22,6 +23,7 @@ const BLOCK_TYPE_LABELS = {
   team: 'Team / bestuur',
   links: 'Handige links',
   notice: 'Mededeling',
+  download: 'Download',
 };
 
 /**
@@ -62,14 +64,14 @@ const WEEKDAY_LABELS = ['Zondag', 'Maandag', 'Dinsdag', 'Woensdag', 'Donderdag',
 const WEEKDAY_ORDER_MONDAY_FIRST = [1, 2, 3, 4, 5, 6, 0];
 
 const CATEGORY_BLOCK_SUGGESTIONS = {
-  horeca: ['opening_hours', 'notice', 'links', 'facilities'],
-  ondernemer: ['opening_hours', 'notice', 'links', 'facilities'],
-  sport: ['match_schedule', 'membership', 'facilities', 'team', 'links'],
-  kerk: ['service_schedule', 'notice', 'links'],
-  muziek: ['service_schedule', 'membership', 'links', 'notice'],
-  vereniging: ['service_schedule', 'membership', 'team', 'links', 'notice'],
-  stichting: ['facilities', 'team', 'links', 'notice'],
-  default: ['notice', 'links', 'facilities'],
+  horeca: ['opening_hours', 'notice', 'links', 'download', 'facilities'],
+  ondernemer: ['opening_hours', 'notice', 'links', 'download', 'facilities'],
+  sport: ['match_schedule', 'membership', 'facilities', 'team', 'links', 'download'],
+  kerk: ['service_schedule', 'notice', 'links', 'download'],
+  muziek: ['service_schedule', 'membership', 'links', 'download', 'notice'],
+  vereniging: ['service_schedule', 'membership', 'team', 'links', 'download', 'notice'],
+  stichting: ['facilities', 'team', 'links', 'download', 'notice'],
+  default: ['notice', 'links', 'download', 'facilities'],
 };
 
 function isAllowedBlockType(type) {
@@ -111,9 +113,18 @@ function defaultDataForType(type) {
       return { items: [{ label: '', url: '', icon: 'link' }] };
     case 'notice':
       return { text: '', until: '' };
+    case 'download':
+      return { pdf_url: '' };
     default:
       return {};
   }
+}
+
+function isPdfUrl(value) {
+  const url = String(value || '').trim();
+  if (!url || url.length > 500) return false;
+  if (/[\s<>]/.test(url)) return false;
+  return /\.pdf(?:$|[?#])/i.test(url);
 }
 
 function parseJsonData(raw) {
@@ -328,9 +339,20 @@ function normalizeBlockData(type, data) {
         text: raw.text ? String(raw.text).trim().slice(0, 500) : '',
         until: raw.until ? String(raw.until).slice(0, 10) : '',
       };
+    case 'download': {
+      const pdfUrl = raw.pdf_url ? String(raw.pdf_url).trim().slice(0, 500) : '';
+      return { pdf_url: isPdfUrl(pdfUrl) ? pdfUrl : '' };
+    }
     default:
       return base;
   }
+}
+
+function downloadBlockError(data) {
+  if (!isPdfUrl(parseJsonData(data)?.pdf_url)) {
+    return 'Kies een PDF-bestand';
+  }
+  return null;
 }
 
 function mapBlockRow(row, { includeStatus = false } = {}) {
@@ -383,6 +405,8 @@ module.exports = {
   defaultTitleForType,
   defaultDataForType,
   normalizeBlockData,
+  downloadBlockError,
+  isPdfUrl,
   normalizeHeaderIcon,
   headerIconPresetsForType,
   parseJsonData,

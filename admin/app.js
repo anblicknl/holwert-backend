@@ -4441,7 +4441,7 @@ class HolwertAdmin {
                     <button type="button" class="modal-close" data-modal-close aria-label="Sluiten"><i class="fas fa-times"></i></button>
                 </div>
                 <div class="modal-body">
-                    <p class="form-hint">Beheer extra profielinformatie in de app (openingstijden, diensten, links, enz.). Dezelfde blokken zijn ook zichtbaar in het organisatie-dashboard.</p>
+                    <p class="form-hint">Beheer extra profielinformatie in de app (openingstijden, diensten, downloads, links, enz.). Dezelfde blokken zijn ook zichtbaar in het organisatie-dashboard.</p>
                     <div style="margin:0 0 1rem;display:flex;justify-content:flex-end;">
                         <button type="button" class="btn btn-primary" id="adminAddProfileBlockBtn"><i class="fas fa-plus"></i> Nieuw blok</button>
                     </div>
@@ -4521,6 +4521,7 @@ class HolwertAdmin {
                         HolwertProfileBlocksUi.openBlockEditorModal({
                             meta,
                             existingBlock: existing,
+                            uploadPdf: (file) => this.uploadPdfFile(file, orgId),
                             onSave: async (payload) => {
                                 const res = await fetch(`${this.apiBaseUrl}/admin/organizations/${orgId}/profile-blocks/${blockId}`, {
                                     method: 'PUT',
@@ -4609,6 +4610,7 @@ class HolwertAdmin {
             HolwertProfileBlocksUi.openBlockEditorModal({
                 meta,
                 existingBlock: null,
+                uploadPdf: (file) => this.uploadPdfFile(file, orgId),
                 onSave: async (payload) => {
                     const res = await fetch(`${this.apiBaseUrl}/admin/organizations/${orgId}/profile-blocks`, {
                         method: 'POST',
