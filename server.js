@@ -3305,6 +3305,7 @@ app.get(
     ensureNewsColumns,
     invalidatePublicNewsCaches,
     notifyFollowersOfNewsArticle,
+    onNewsCreated: () => bumpPublicContentTotal('news'),
   }),
 );
 
@@ -3699,6 +3700,7 @@ app.post('/api/news', authenticateToken, async (req, res) => {
     if (!insertResult.insertId) {
       throw new Error('Failed to insert news (no insertId returned)');
     }
+    bumpPublicContentTotal('news');
 
     const extraSets = [];
     const extraVals = [];
@@ -5088,6 +5090,45 @@ async function fetchAdminStatsCounts() {
         (SELECT COUNT(*) FROM events) as events_count
     `);
     return fallback.rows[0] || {};
+  }
+}
+
+let _publicTotalsReady = false;
+
+async function ensurePublicContentTotals() {
+  if (_publicTotalsReady) return;
+  await executeQuery(`
+    CREATE TABLE IF NOT EXISTS public_content_totals (
+      id TINYINT NOT NULL PRIMARY KEY,
+      news_total INT NOT NULL DEFAULT 0,
+      events_total INT NOT NULL DEFAULT 0
+    )
+  `);
+  try {
+    await executeQuery(`
+      INSERT INTO public_content_totals (id, news_total, events_total)
+      SELECT 1, n.cnt, e.cnt
+      FROM (SELECT COUNT(*) AS cnt FROM news) n
+      CROSS JOIN (SELECT COUNT(*) AS cnt FROM events) e
+      WHERE NOT EXISTS (SELECT 1 FROM public_content_totals WHERE id = 1)
+    `);
+  } catch (error) {
+    const msg = String(error.message || '');
+    if (!/duplicate/i.test(msg) && !msg.includes('1062')) throw error;
+  }
+  _publicTotalsReady = true;
+}
+
+/** Telt een nieuw nieuwsbericht of agendapunt. Verwijderen verlaagt dit getal niet. */
+async function bumpPublicContentTotal(kind) {
+  const column = kind === 'events' ? 'events_total' : 'news_total';
+  try {
+    await ensurePublicContentTotals();
+    await executeQuery(
+      `UPDATE public_content_totals SET ${column} = ${column} + 1 WHERE id = 1`
+    );
+  } catch (error) {
+    console.warn('[public stats] teller niet bijgewerkt:', error.message);
   }
 }
 
@@ -6659,6 +6700,7 @@ app.post('/api/admin/organizations/:id/rss-sync', authenticateToken, requireAdmi
       ensureNewsColumns,
       invalidatePublicNewsCaches,
       notifyFollowersOfNewsArticle,
+      onNewsCreated: () => bumpPublicContentTotal('news'),
       organizationId: id,
     });
     invalidateCache('/api/admin/organizations');
@@ -7499,6 +7541,7 @@ app.post('/api/admin/events', authenticateToken, requireAdmin, async (req, res) 
     if (!insertResult.insertId) {
       throw new Error('Failed to insert event (no insertId)');
     }
+    bumpPublicContentTotal('events');
 
     const fetchResult = await executeQuery(
       `SELECT id, title, description, event_date, event_end_date, location, organization_id, status, organizer_id, price, presale_price, image_url, pdf_url, ticket_url, ticket_label, more_info_url, more_info_label, created_at, updated_at
@@ -9242,6 +9285,7 @@ app.post('/api/org/news', authenticateToken, requireOrgPortal, async (req, res) 
 
     const result = await executeInsert(insertSql, insertParams);
     let id = result.insertId || (result.rows && result.rows[0] && result.rows[0].id);
+    if (result.insertId) bumpPublicContentTotal('news');
     if (!id) {
       const fallback = await executeQuery(
         'SELECT id FROM news WHERE organization_id = ? ORDER BY id DESC LIMIT 1',
@@ -9683,6 +9727,7 @@ app.post('/api/org/events', authenticateToken, requireOrgPortal, async (req, res
       }
     }
     const id = result.insertId || (result.rows && result.rows[0] && result.rows[0].id);
+    if (result.insertId) bumpPublicContentTotal('events');
     // Zelfde patroon als PUT: als de insert via legacy-fallback ging, zet prijsvelden expliciet.
     if (id && (price !== undefined || presale_price !== undefined)) {
       try {
@@ -10874,6 +10919,103 @@ app.get('/api/organizations/:id/profile-blocks', async (req, res) => {
       return response;
     },
   });
+});
+
+const PUBLIC_STATS_SCRIPT = `(function () {
+  var script = document.currentScript;
+  var base = 'https://holwert-backend.vercel.app';
+  if (script && script.src) {
+    try { base = new URL(script.src).origin; } catch (e) {}
+  }
+  var labels = {
+    profiles: 'Profielen',
+    news: 'Nieuwsberichten',
+    events: 'Agendapunten',
+    organizations: 'Organisaties'
+  };
+  fetch(base + '/api/public/stats', { credentials: 'omit' })
+    .then(function (response) { return response.json(); })
+    .then(function (data) {
+      document.querySelectorAll('[data-holwert-stat]').forEach(function (el) {
+        var key = el.getAttribute('data-holwert-stat');
+        if (data[key] == null) return;
+        el.textContent = String(data[key]);
+      });
+      var root = document.querySelector('[data-holwert-stats]');
+      if (!root || root.querySelector('[data-holwert-stat]')) return;
+      Object.keys(labels).forEach(function (key) {
+        var row = document.createElement('p');
+        row.textContent = labels[key] + ': ' + (data[key] == null ? '—' : data[key]);
+        root.appendChild(row);
+      });
+    })
+    .catch(function () {});
+})();`;
+
+app.get('/api/public/stats.js', (req, res) => {
+  res.set('Access-Control-Allow-Origin', '*');
+  res.set('Content-Type', 'application/javascript; charset=utf-8');
+  res.set('Cache-Control', 'public, max-age=3600');
+  res.send(PUBLIC_STATS_SCRIPT);
+});
+
+app.get('/api/public/stats', async (req, res) => {
+  res.set('Access-Control-Allow-Origin', '*');
+  res.set('Cache-Control', 'public, max-age=300');
+  try {
+    let newsTotal = null;
+    let eventsTotal = null;
+    try {
+      await ensurePublicContentTotals();
+      const totals = await executeQuery(
+        'SELECT news_total, events_total FROM public_content_totals WHERE id = 1 LIMIT 1'
+      );
+      newsTotal = Number(totals.rows?.[0]?.news_total);
+      eventsTotal = Number(totals.rows?.[0]?.events_total);
+    } catch (error) {
+      console.warn('[public stats] totalen:', error.message);
+    }
+
+    let row = {};
+    try {
+      const counts = await executeQuery(`
+        SELECT
+          (SELECT COUNT(*) FROM users
+            WHERE LOWER(TRIM(COALESCE(role, ''))) = 'user'
+              AND NOT (
+                organization_id IS NOT NULL AND organization_id > 0
+                AND (relationship_with_holwert IS NULL OR TRIM(relationship_with_holwert) = '')
+              )
+          ) AS profiles,
+          (SELECT COUNT(*) FROM organizations WHERE is_approved = true OR is_approved = 1) AS organizations,
+          (SELECT COUNT(*) FROM news) AS news_now,
+          (SELECT COUNT(*) FROM events) AS events_now
+      `);
+      row = counts.rows?.[0] || {};
+    } catch (error) {
+      if (!isMysqlMissingColumnError(error)) throw error;
+      const counts = await executeQuery(`
+        SELECT
+          (SELECT COUNT(*) FROM users WHERE LOWER(TRIM(COALESCE(role, ''))) = 'user') AS profiles,
+          (SELECT COUNT(*) FROM organizations) AS organizations,
+          (SELECT COUNT(*) FROM news) AS news_now,
+          (SELECT COUNT(*) FROM events) AS events_now
+      `);
+      row = counts.rows?.[0] || {};
+    }
+
+    const newsNow = Number(row.news_now) || 0;
+    const eventsNow = Number(row.events_now) || 0;
+    res.json({
+      profiles: Number(row.profiles) || 0,
+      news: Math.max(Number.isFinite(newsTotal) ? newsTotal : 0, newsNow),
+      events: Math.max(Number.isFinite(eventsTotal) ? eventsTotal : 0, eventsNow),
+      organizations: Number(row.organizations) || 0,
+    });
+  } catch (error) {
+    console.error('GET /api/public/stats error:', error);
+    res.status(500).json({ error: 'Statistieken niet beschikbaar' });
+  }
 });
 
 // ===== PUBLIC ORGANIZATIONS ENDPOINT =====

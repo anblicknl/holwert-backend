@@ -495,6 +495,7 @@ async function loadSuppressedUrls(executeQuery, orgId) {
  * @param {Function} [deps.ensureNewsColumns]
  * @param {Function} [deps.invalidatePublicNewsCaches]
  * @param {Function} [deps.notifyFollowersOfNewsArticle]
+ * @param {Function} [deps.onNewsCreated]
  * @param {number|null} [deps.organizationId] — sync one org; otherwise all with feed URL
  */
 async function runRssNewsSync(deps) {
@@ -505,6 +506,7 @@ async function runRssNewsSync(deps) {
     ensureNewsColumns,
     invalidatePublicNewsCaches,
     notifyFollowersOfNewsArticle,
+    onNewsCreated,
     organizationId = null,
     logger = console,
   } = deps;
@@ -679,6 +681,13 @@ async function runRssNewsSync(deps) {
 
           if (typeof invalidatePublicNewsCaches === 'function' && newsId) {
             invalidatePublicNewsCaches(newsId);
+          }
+          if (newsId && typeof onNewsCreated === 'function') {
+            try {
+              await onNewsCreated(newsId);
+            } catch (err) {
+              logger.warn('[rss-sync] teller:', err.message);
+            }
           }
 
           const pubMs = item.pubDate ? Date.parse(item.pubDate) : NaN;
