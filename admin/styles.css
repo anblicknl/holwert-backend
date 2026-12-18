@@ -3064,3 +3064,18 @@ input, select, textarea {
 .usage-bar { height: 8px; background: #e5e7eb; border-radius: 99px; overflow: hidden; }
 .usage-bar > span { display: block; height: 100%; background: #1E3A8A; }
 
+.holiday-row {
+    display: grid;
+    grid-template-columns: minmax(9rem, 1.4fr) minmax(8rem, 1fr) auto auto auto;
+    gap: 0.5rem;
+    align-items: center;
+    margin-bottom: 0.5rem;
+}
+.holiday-row__name { font-weight: 500; font-size: 0.875rem; }
+.holiday-row select,
+.holiday-row input[type="time"] { min-width: 0; width: 100%; }
+@media (max-width: 720px) {
+    .holiday-row { grid-template-columns: 1fr 1fr; }
+    .holiday-row__name { grid-column: 1 / -1; }
+}
+

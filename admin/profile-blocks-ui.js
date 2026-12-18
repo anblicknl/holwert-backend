@@ -159,7 +159,62 @@
         </div>`;
     }
 
-    function profileBlockFormHtml(blockType, data, weekdayLabels, headerIcons) {
+    function profileBlockHolidayHtml(data, holidays) {
+        const list = Array.isArray(holidays) ? holidays : [];
+        const exceptions = Array.isArray(data?.exceptions) ? data.exceptions : [];
+        const dates = new Set(list.map((holiday) => holiday.date));
+        const kept = exceptions.filter((ex) => ex?.date && !dates.has(String(ex.date).slice(0, 10)));
+        const rows = list.map((holiday) => {
+            const ex = exceptions.find((item) => String(item?.date || '').slice(0, 10) === holiday.date);
+            const mode = !ex ? 'normal' : ex.closed ? 'closed' : 'custom';
+            const [year, month, day] = String(holiday.date).split('-');
+            const shown = `${Number(day)}-${Number(month)}-${year}`;
+            return `<div class="holiday-row pb-holiday" data-date="${esc(holiday.date)}" data-label="${esc(holiday.label)}">
+                <span class="holiday-row__name">${esc(holiday.label)} <span class="form-hint">${esc(shown)}</span></span>
+                <select class="pb-holiday-mode">
+                    <option value="normal" ${mode === 'normal' ? 'selected' : ''}>Zoals gewoonlijk</option>
+                    <option value="closed" ${mode === 'closed' ? 'selected' : ''}>Gesloten</option>
+                    <option value="custom" ${mode === 'custom' ? 'selected' : ''}>Andere tijden</option>
+                </select>
+                <input type="time" class="pb-holiday-open" value="${esc(ex?.open || '09:00')}" ${mode === 'custom' ? '' : 'disabled'}>
+                <span>–</span>
+                <input type="time" class="pb-holiday-close" value="${esc(ex?.close || '17:00')}" ${mode === 'custom' ? '' : 'disabled'}>
+            </div>`;
+        }).join('');
+        const hidden = kept.map((ex) =>
+            `<input type="hidden" class="pb-holiday-keep" data-date="${esc(String(ex.date).slice(0, 10))}" data-label="${esc(ex.label || '')}" data-closed="${ex.closed ? '1' : '0'}" data-open="${esc(ex.open || '')}" data-close="${esc(ex.close || '')}">`
+        ).join('');
+        return `<div id="pb_holidays" class="form-group" style="${data?.always_open ? 'display:none;' : ''}">
+            <label>Bijzondere dagen</label>
+            <p class="form-hint">Zijn ze met feestdagen open? Kies per dag of de gewone tijden gelden. Zonder keuze waarschuwt de app dat de tijden kunnen afwijken.</p>
+            ${rows || '<p class="form-hint">De komende maanden staan er geen feestdagen op de kalender.</p>'}
+            ${hidden}
+        </div>`;
+    }
+
+    function collectHolidayExceptions(overlay) {
+        const fromRows = [...overlay.querySelectorAll('.pb-holiday')].map((el) => {
+            const mode = el.querySelector('.pb-holiday-mode')?.value;
+            if (mode !== 'closed' && mode !== 'custom') return null;
+            return {
+                date: el.getAttribute('data-date') || '',
+                label: el.getAttribute('data-label') || '',
+                closed: mode === 'closed',
+                open: mode === 'custom' ? (el.querySelector('.pb-holiday-open')?.value || null) : null,
+                close: mode === 'custom' ? (el.querySelector('.pb-holiday-close')?.value || null) : null,
+            };
+        });
+        const kept = [...overlay.querySelectorAll('.pb-holiday-keep')].map((el) => ({
+            date: el.getAttribute('data-date') || '',
+            label: el.getAttribute('data-label') || '',
+            closed: el.getAttribute('data-closed') === '1',
+            open: el.getAttribute('data-open') || null,
+            close: el.getAttribute('data-close') || null,
+        }));
+        return [...fromRows, ...kept].filter((ex) => ex && ex.date);
+    }
+
+    function profileBlockFormHtml(blockType, data, weekdayLabels, headerIcons, holidays) {
         const days = Array.isArray(data?.days) ? data.days : [];
         const items = Array.isArray(data?.items) ? data.items : [];
         switch (blockType) {
@@ -192,7 +247,8 @@
                                 <input type="time" class="pb-day-end" data-day="${day}" value="${esc(d.close || '17:00')}" ${isOpen ? '' : 'disabled'} style="flex:1;">
                             </div>`;
                         }).join('')}
-                    </div>`);
+                    </div>
+                    ${profileBlockHolidayHtml(data, holidays)}`);
             case 'service_schedule':
                 return profileBlockContentShell('fa-calendar-week', 'Diensten', 'Vaste diensten of momenten in de week.', `
                     <div id="pb_items_wrap">${items.map((it, i) => profileBlockServiceItemHtml(it, i, weekdayLabels)).join('')}</div>
@@ -245,8 +301,11 @@
     function wireProfileBlockForm(overlay, blockType, meta) {
         const alwaysOpenCb = overlay.querySelector('#pb_always_open');
         const weekSchedule = overlay.querySelector('#pb_week_schedule');
+        const holidayBox = overlay.querySelector('#pb_holidays');
         const syncAlwaysOpen = () => {
-            if (weekSchedule) weekSchedule.style.display = alwaysOpenCb?.checked ? 'none' : '';
+            const hidden = alwaysOpenCb?.checked ? 'none' : '';
+            if (weekSchedule) weekSchedule.style.display = hidden;
+            if (holidayBox) holidayBox.style.display = hidden;
         };
         alwaysOpenCb?.addEventListener('change', syncAlwaysOpen);
         syncAlwaysOpen();
@@ -259,6 +318,17 @@
                 if (start) start.disabled = !enabled;
                 if (end) end.disabled = !enabled;
             });
+        });
+        overlay.querySelectorAll('.pb-holiday-mode').forEach((sel) => {
+            const sync = () => {
+                const row = sel.closest('.pb-holiday');
+                const custom = sel.value === 'custom';
+                row?.querySelectorAll('.pb-holiday-open, .pb-holiday-close').forEach((input) => {
+                    input.disabled = !custom;
+                });
+            };
+            sel.addEventListener('change', sync);
+            sync();
         });
         overlay.querySelector('#pb_add_item')?.addEventListener('click', () => {
             const wrap = overlay.querySelector('#pb_items_wrap');
@@ -298,7 +368,7 @@
                     note: overlay.querySelector('#pb_note')?.value?.trim() || '',
                     always_open: overlay.querySelector('#pb_always_open')?.checked === true,
                     days,
-                    exceptions: [],
+                    exceptions: collectHolidayExceptions(overlay),
                 };
             }
             case 'service_schedule':
@@ -396,6 +466,7 @@
                 ? rawMeta.suggested_types
                 : ['notice', 'links', 'facilities'],
             header_icons: Array.isArray(rawMeta?.header_icons) ? rawMeta.header_icons : [],
+            upcoming_holidays: Array.isArray(rawMeta?.upcoming_holidays) ? rawMeta.upcoming_holidays : [],
         };
         const existing = existingBlock || null;
         const overlay = document.createElement('div');
@@ -447,7 +518,7 @@
             const data = existing?.data || {};
             const body = overlay.querySelector('#pb_form_body');
             if (body) {
-                body.innerHTML = profileBlockFormHtml(type, data, meta.weekday_labels, meta.header_icons);
+                body.innerHTML = profileBlockFormHtml(type, data, meta.weekday_labels, meta.header_icons, meta.upcoming_holidays);
                 wireProfileBlockForm(overlay, type, meta);
             }
         };

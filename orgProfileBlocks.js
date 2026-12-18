@@ -355,6 +355,96 @@ function downloadBlockError(data) {
   return null;
 }
 
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+function dateKeyFromUtc(date) {
+  return `${date.getUTCFullYear()}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
+}
+
+function addDaysToDateKey(dateKey, days) {
+  const [year, month, day] = String(dateKey).split('-').map((part) => parseInt(part, 10));
+  if (!year || !month || !day) return dateKey;
+  return dateKeyFromUtc(new Date(Date.UTC(year, month - 1, day + days)));
+}
+
+/** Paaszondag, anonieme gregoriaanse berekening. */
+function easterSundayKey(year) {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31);
+  const day = ((h + l - 7 * m + 114) % 31) + 1;
+  return dateKeyFromUtc(new Date(Date.UTC(year, month - 1, day)));
+}
+
+function koningsdagKey(year) {
+  const date = new Date(Date.UTC(year, 3, 27));
+  if (date.getUTCDay() === 0) return `${year}-04-26`;
+  return `${year}-04-27`;
+}
+
+function publicHolidaysForYear(year) {
+  const easter = easterSundayKey(year);
+  return [
+    { date: `${year}-01-01`, label: 'Nieuwjaarsdag' },
+    { date: addDaysToDateKey(easter, -2), label: 'Goede Vrijdag' },
+    { date: easter, label: 'Eerste paasdag' },
+    { date: addDaysToDateKey(easter, 1), label: 'Tweede paasdag' },
+    { date: koningsdagKey(year), label: 'Koningsdag' },
+    { date: `${year}-05-05`, label: 'Bevrijdingsdag' },
+    { date: addDaysToDateKey(easter, 39), label: 'Hemelvaart' },
+    { date: addDaysToDateKey(easter, 49), label: 'Eerste pinksterdag' },
+    { date: addDaysToDateKey(easter, 50), label: 'Tweede pinksterdag' },
+    { date: `${year}-12-25`, label: 'Eerste kerstdag' },
+    { date: `${year}-12-26`, label: 'Tweede kerstdag' },
+  ];
+}
+
+/** Feestdagen van vandaag t/m withinDays. prompt = binnen 21 dagen, dan vragen we de organisatie. */
+function upcomingPublicHolidays(withinDays = 120) {
+  const today = getAmsterdamNowParts().dateKey;
+  const until = addDaysToDateKey(today, withinDays);
+  const promptUntil = addDaysToDateKey(today, 21);
+  const year = parseInt(today.slice(0, 4), 10);
+  return [...publicHolidaysForYear(year), ...publicHolidaysForYear(year + 1)]
+    .filter((holiday) => holiday.date >= today && holiday.date <= until)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((holiday) => ({
+      date: holiday.date,
+      label: holiday.label,
+      prompt: holiday.date <= promptUntil,
+    }));
+}
+
+function holidayNoticeForOpeningHours(data) {
+  const parsed = parseJsonData(data);
+  if (parsed.always_open) return null;
+  const soon = upcomingPublicHolidays(14);
+  const covered = new Set(
+    (Array.isArray(parsed.exceptions) ? parsed.exceptions : [])
+      .map((ex) => (ex && ex.date ? String(ex.date).slice(0, 10) : ''))
+      .filter(Boolean)
+  );
+  const missing = soon.find((holiday) => !covered.has(holiday.date));
+  if (!missing) return null;
+  return {
+    date: missing.date,
+    label: missing.label,
+    message: `Let op: openingstijden kunnen met ${missing.label} afwijken.`,
+  };
+}
+
 function mapBlockRow(row, { includeStatus = false } = {}) {
   const blockType = row.block_type;
   const data = parseJsonData(row.data_json);
@@ -368,6 +458,7 @@ function mapBlockRow(row, { includeStatus = false } = {}) {
   };
   if (includeStatus && blockType === 'opening_hours') {
     out.opening_status = computeOpeningHoursStatus(data);
+    out.holiday_notice = holidayNoticeForOpeningHours(data);
   }
   return out;
 }
@@ -411,6 +502,8 @@ module.exports = {
   headerIconPresetsForType,
   parseJsonData,
   computeOpeningHoursStatus,
+  upcomingPublicHolidays,
+  holidayNoticeForOpeningHours,
   enrichBlocksForPublic,
   mapBlockRow,
   suggestedTypesForCategory,

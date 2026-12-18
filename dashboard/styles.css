@@ -876,6 +876,47 @@ body {
     padding: 0 2px;
 }
 
+.holiday-row {
+    display: grid;
+    grid-template-columns: minmax(9rem, 1.4fr) minmax(8rem, 1fr) auto auto auto;
+    gap: 0.5rem;
+    align-items: center;
+    margin-bottom: 0.5rem;
+}
+
+.holiday-row__name {
+    font-weight: 500;
+    font-size: 0.875rem;
+}
+
+.holiday-row select,
+.holiday-row input[type="time"] {
+    min-width: 0;
+    width: 100%;
+}
+
+.holiday-prompt {
+    margin: 0 0 1rem;
+    padding: 0.9rem 1rem;
+    border: 1px solid #fdba74;
+    border-radius: 12px;
+    background: #fff7ed;
+    color: #9a3412;
+}
+
+.holiday-prompt p {
+    margin: 0 0 0.75rem;
+}
+
+@media (max-width: 720px) {
+    .holiday-row {
+        grid-template-columns: 1fr 1fr;
+    }
+    .holiday-row__name {
+        grid-column: 1 / -1;
+    }
+}
+
 .js-pdf-current {
     margin-top: 8px;
     display: flex;

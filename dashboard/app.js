@@ -3241,6 +3241,7 @@
                 ? base.suggested_types
                 : DEFAULT_PROFILE_BLOCKS_META.suggested_types,
             header_icons: Array.isArray(base.header_icons) ? base.header_icons : [],
+            upcoming_holidays: Array.isArray(base.upcoming_holidays) ? base.upcoming_holidays : [],
         };
     }
 
@@ -3321,6 +3322,36 @@
         }
     }
 
+    function joinNl(labels) {
+        if (labels.length <= 1) return labels[0] || '';
+        return `${labels.slice(0, -1).join(', ')} en ${labels[labels.length - 1]}`;
+    }
+
+    function holidayPromptHtml() {
+        const prompts = (profileBlocksMeta.upcoming_holidays || []).filter((holiday) => holiday.prompt);
+        if (!prompts.length) return { html: '', blockId: null };
+        const blocks = profileBlocksCache.filter((block) =>
+            block.block_type === 'opening_hours' && block.is_visible !== false && !block.data?.always_open
+        );
+        if (!blocks.length) return { html: '', blockId: null };
+        const missing = prompts.filter((holiday) => blocks.some((block) => {
+            const exceptions = Array.isArray(block.data?.exceptions) ? block.data.exceptions : [];
+            return !exceptions.some((ex) => String(ex?.date || '').slice(0, 10) === holiday.date);
+        }));
+        if (!missing.length) return { html: '', blockId: null };
+        const target = blocks.find((block) => missing.some((holiday) => {
+            const exceptions = Array.isArray(block.data?.exceptions) ? block.data.exceptions : [];
+            return !exceptions.some((ex) => String(ex?.date || '').slice(0, 10) === holiday.date);
+        })) || blocks[0];
+        return {
+            blockId: target.id,
+            html: `<div class="holiday-prompt">
+                <p><strong>Zijn jullie open met ${escapeHtml(joinNl(missing.map((holiday) => holiday.label)))}?</strong> Vul het in bij de openingstijden. Doen jullie dat niet, dan ziet de app dat de tijden kunnen afwijken.</p>
+                <button type="button" class="btn btn-secondary btn-sm" id="pbHolidayPromptBtn">Openingstijden invullen</button>
+            </div>`,
+        };
+    }
+
     function renderProfileBlocksList(container, blocksError = null) {
         const warn = blocksError
             ? `<p class="form-hint form-hint--warning">${escapeHtml(blocksError)}</p>`
@@ -3336,8 +3367,10 @@
             return;
         }
         const typeLabel = (id) => profileBlocksMeta.block_types?.find((b) => b.id === id)?.label || id;
+        const prompt = holidayPromptHtml();
         container.innerHTML = `
             ${warn}
+            ${prompt.html}
             <div class="profile-blocks-list">
                 ${profileBlocksCache.map((block, idx) => `
                     <div class="profile-block-row" data-block-id="${block.id}">
@@ -3353,6 +3386,9 @@
                         </div>
                     </div>`).join('')}
             </div>`;
+        container.querySelector('#pbHolidayPromptBtn')?.addEventListener('click', () => {
+            if (prompt.blockId) void openProfileBlockModal(prompt.blockId);
+        });
         container.querySelectorAll('[data-block-edit]').forEach((btn) => {
             btn.addEventListener('click', () => {
                 void openProfileBlockModal(parseInt(btn.getAttribute('data-block-edit'), 10));
@@ -3418,7 +3454,62 @@
         </div>`;
     }
 
-    function profileBlockFormHtml(blockType, data, weekdayLabels, headerIcons) {
+    function profileBlockHolidayHtml(data, holidays) {
+        const list = Array.isArray(holidays) ? holidays : [];
+        const exceptions = Array.isArray(data?.exceptions) ? data.exceptions : [];
+        const dates = new Set(list.map((holiday) => holiday.date));
+        const kept = exceptions.filter((ex) => ex?.date && !dates.has(String(ex.date).slice(0, 10)));
+        const rows = list.map((holiday) => {
+            const ex = exceptions.find((item) => String(item?.date || '').slice(0, 10) === holiday.date);
+            const mode = !ex ? 'normal' : ex.closed ? 'closed' : 'custom';
+            const [year, month, day] = String(holiday.date).split('-');
+            const shown = `${Number(day)}-${Number(month)}-${year}`;
+            return `<div class="holiday-row pb-holiday" data-date="${escapeHtml(holiday.date)}" data-label="${escapeHtml(holiday.label)}">
+                <span class="holiday-row__name">${escapeHtml(holiday.label)} <span class="form-hint">${escapeHtml(shown)}</span></span>
+                <select class="pb-holiday-mode">
+                    <option value="normal" ${mode === 'normal' ? 'selected' : ''}>Zoals gewoonlijk</option>
+                    <option value="closed" ${mode === 'closed' ? 'selected' : ''}>Gesloten</option>
+                    <option value="custom" ${mode === 'custom' ? 'selected' : ''}>Andere tijden</option>
+                </select>
+                <input type="time" class="pb-holiday-open" value="${escapeHtml(ex?.open || '09:00')}" ${mode === 'custom' ? '' : 'disabled'}>
+                <span>–</span>
+                <input type="time" class="pb-holiday-close" value="${escapeHtml(ex?.close || '17:00')}" ${mode === 'custom' ? '' : 'disabled'}>
+            </div>`;
+        }).join('');
+        const hidden = kept.map((ex) =>
+            `<input type="hidden" class="pb-holiday-keep" data-date="${escapeHtml(String(ex.date).slice(0, 10))}" data-label="${escapeHtml(ex.label || '')}" data-closed="${ex.closed ? '1' : '0'}" data-open="${escapeHtml(ex.open || '')}" data-close="${escapeHtml(ex.close || '')}">`
+        ).join('');
+        return `<div id="pb_holidays" class="form-group${data?.always_open ? ' form-group--hidden' : ''}">
+            <label>Bijzondere dagen</label>
+            <p class="form-hint">Zijn jullie met feestdagen open? Kies per dag of de gewone tijden gelden. Zonder keuze waarschuwt de app dat de tijden kunnen afwijken.</p>
+            ${rows || '<p class="form-hint">De komende maanden staan er geen feestdagen op de kalender.</p>'}
+            ${hidden}
+        </div>`;
+    }
+
+    function collectHolidayExceptions(overlay) {
+        const fromRows = [...overlay.querySelectorAll('.pb-holiday')].map((el) => {
+            const mode = el.querySelector('.pb-holiday-mode')?.value;
+            if (mode !== 'closed' && mode !== 'custom') return null;
+            return {
+                date: el.getAttribute('data-date') || '',
+                label: el.getAttribute('data-label') || '',
+                closed: mode === 'closed',
+                open: mode === 'custom' ? (el.querySelector('.pb-holiday-open')?.value || null) : null,
+                close: mode === 'custom' ? (el.querySelector('.pb-holiday-close')?.value || null) : null,
+            };
+        });
+        const kept = [...overlay.querySelectorAll('.pb-holiday-keep')].map((el) => ({
+            date: el.getAttribute('data-date') || '',
+            label: el.getAttribute('data-label') || '',
+            closed: el.getAttribute('data-closed') === '1',
+            open: el.getAttribute('data-open') || null,
+            close: el.getAttribute('data-close') || null,
+        }));
+        return [...fromRows, ...kept].filter((ex) => ex && ex.date);
+    }
+
+    function profileBlockFormHtml(blockType, data, weekdayLabels, headerIcons, holidays) {
         const days = Array.isArray(data?.days) ? data.days : [];
         const items = Array.isArray(data?.items) ? data.items : [];
         switch (blockType) {
@@ -3449,7 +3540,8 @@
                                 <input type="time" class="pb-day-end" data-day="${day}" value="${escapeHtml(d.close || '17:00')}" ${isOpen ? '' : 'disabled'}>
                             </div>`;
                         }).join('')}
-                    </div>`);
+                    </div>
+                    ${profileBlockHolidayHtml(data, holidays)}`);
             case 'service_schedule':
                 return profileBlockContentShell('fa-calendar-week', 'Diensten', 'Vaste diensten of momenten in de week.', `
                     <div id="pb_items_wrap">${items.map((it, i) => profileBlockServiceItemHtml(it, i, weekdayLabels)).join('')}</div>
@@ -3620,8 +3712,11 @@
     function wireProfileBlockForm(overlay, blockType) {
         const alwaysOpenCb = overlay.querySelector('#pb_always_open');
         const weekSchedule = overlay.querySelector('#pb_week_schedule');
+        const holidayBox = overlay.querySelector('#pb_holidays');
         const syncAlwaysOpen = () => {
-            if (weekSchedule) weekSchedule.classList.toggle('form-group--hidden', !!alwaysOpenCb?.checked);
+            const hidden = !!alwaysOpenCb?.checked;
+            if (weekSchedule) weekSchedule.classList.toggle('form-group--hidden', hidden);
+            if (holidayBox) holidayBox.classList.toggle('form-group--hidden', hidden);
         };
         alwaysOpenCb?.addEventListener('change', syncAlwaysOpen);
         syncAlwaysOpen();
@@ -3634,6 +3729,17 @@
                 if (start) start.disabled = !enabled;
                 if (end) end.disabled = !enabled;
             });
+        });
+        overlay.querySelectorAll('.pb-holiday-mode').forEach((sel) => {
+            const sync = () => {
+                const row = sel.closest('.pb-holiday');
+                const custom = sel.value === 'custom';
+                row?.querySelectorAll('.pb-holiday-open, .pb-holiday-close').forEach((input) => {
+                    input.disabled = !custom;
+                });
+            };
+            sel.addEventListener('change', sync);
+            sync();
         });
         overlay.querySelector('#pb_add_item')?.addEventListener('click', () => {
             const wrap = overlay.querySelector('#pb_items_wrap');
@@ -3673,7 +3779,7 @@
                     note: overlay.querySelector('#pb_note')?.value?.trim() || '',
                     always_open: overlay.querySelector('#pb_always_open')?.checked === true,
                     days,
-                    exceptions: [],
+                    exceptions: collectHolidayExceptions(overlay),
                 };
             }
             case 'service_schedule':
@@ -3792,7 +3898,7 @@
             const data = existing?.data || {};
             const body = overlay.querySelector('#pb_form_body');
             if (body) {
-                body.innerHTML = profileBlockFormHtml(type, data, profileBlocksMeta.weekday_labels, profileBlocksMeta.header_icons);
+                body.innerHTML = profileBlockFormHtml(type, data, profileBlocksMeta.weekday_labels, profileBlocksMeta.header_icons, profileBlocksMeta.upcoming_holidays);
                 wireProfileBlockForm(overlay, type);
             }
         };
