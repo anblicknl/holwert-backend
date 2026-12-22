@@ -39,6 +39,43 @@ function stripHtmlForShareText(html, maxLen = 300) {
 const RICH_TEXT_BLOCK_TAG =
     /<\/?(?:p|div|h[1-6]|ul|ol|li|blockquote|section|article|figure|figcaption|picture|table|tr|td|th|thead|tbody)\b/i;
 
+function newsPreviewLinkedEventHtml(article, escHtml) {
+    const ev = article?.linked_event;
+    const id = ev?.id || article?.linked_event_id;
+    if (!id) return '';
+    const title = ev?.title || ('Agendapunt #' + id);
+    let day = '—';
+    let month = '';
+    let time = '';
+    if (ev?.event_date) {
+        const d = new Date(String(ev.event_date).replace(' ', 'T'));
+        if (!Number.isNaN(d.getTime())) {
+            day = String(d.getDate());
+            month = d.toLocaleDateString('nl-NL', { month: 'short' }).replace('.', '').toUpperCase();
+            if (!(d.getHours() === 0 && d.getMinutes() === 0)) {
+                time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+            }
+        }
+    }
+    const img = ev?.image_url
+        ? `<img src="${escHtml(ev.image_url)}" alt="">`
+        : '<span class="news-preview-agenda-placeholder"><i class="fas fa-calendar-alt"></i></span>';
+    const meta = ev?.location || 'Gekoppeld agendapunt';
+    return `
+        <div class="news-preview-agenda" aria-label="Gekoppeld agendapunt">
+            <div class="news-preview-agenda-date">
+                <strong>${escHtml(day)}</strong>
+                ${month ? `<span>${escHtml(month)}</span>` : ''}
+                ${time ? `<span>${escHtml(time)}</span>` : ''}
+            </div>
+            <div class="news-preview-agenda-image">${img}</div>
+            <div class="news-preview-agenda-body">
+                <strong>${escHtml(title)}</strong>
+                <span>${escHtml(meta)}</span>
+            </div>
+        </div>`;
+}
+
 /** Web/HTML-weergave: enters blijven staan bij een link, vet of cursief. Echte alinea-HTML niet. */
 function formatRichTextForWeb(raw) {
     if (!raw) return '';
@@ -5992,7 +6029,7 @@ class HolwertAdmin {
                 const data = await response.json();
                 const article = data.article;
                 if (article) {
-                    if (article.linked_event_id) {
+                    if (!article.linked_event && article.linked_event_id) {
                         try {
                             const evRes = await fetch(`${this.apiBaseUrl}/admin/events/${article.linked_event_id}`, {
                                 headers: { 'Authorization': `Bearer ${this.token}` },
@@ -6097,17 +6134,12 @@ class HolwertAdmin {
                             <span>${article.organization_name}</span>
                         </div>
                     ` : ''}
-                    ${article.linked_event_id ? `
-                        <div class="news-meta-item">
-                            <i class="fas fa-calendar-check"></i>
-                            <span>Agenda: ${this.escHtml(article.linked_event?.title || ('#' + article.linked_event_id))}</span>
-                        </div>
-                    ` : ''}
                 </div>
                 
                 <!-- Content -->
                 <div class="news-content">
                     <div class="news-content-text">${formatRichTextForWeb(article.content)}</div>
+                    ${newsPreviewLinkedEventHtml(article, (s) => this.escHtml(s))}
                 </div>
                 
                 <!-- Author -->

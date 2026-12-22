@@ -5435,12 +5435,15 @@ app.get('/api/admin/news/:id', authenticateToken, async (req, res) => {
           thumbnail: article.image_url
         };
 
+    const linked_event = await fetchPublicLinkedEvent(article.linked_event_id);
+
     res.json({
       article: {
         ...article,
         pdf_url: article.pdf_url ? publicHostedPdfUrl(article.pdf_url) : article.pdf_url,
         gallery: parseNewsGalleryFromRow(article.gallery_json),
-        image_variants: imageVariants
+        image_variants: imageVariants,
+        linked_event,
       }
     });
 
@@ -9234,10 +9237,12 @@ app.get('/api/org/news/:id', authenticateToken, requireOrgPortal, async (req, re
     );
     if (!result.rows?.length) return res.status(404).json({ error: 'Artikel niet gevonden' });
     const article = result.rows[0];
+    const linked_event = await fetchPublicLinkedEvent(article.linked_event_id);
     res.json({
       article: {
         ...article,
         gallery: parseNewsGalleryFromRow(article.gallery_json),
+        linked_event,
       },
     });
   } catch (error) {

@@ -124,6 +124,45 @@
         return url ? `<div class="preview-thumb"><img src="${escapeHtml(url)}" alt="${escapeHtml(alt)}"></div>` : '';
     }
 
+    function newsPreviewLinkedEventHtml(article, eventsForLink) {
+        const linkedId = article?.linked_event?.id || article?.linked_event_id;
+        if (!linkedId) return '';
+        const ev = article?.linked_event
+            || (eventsForLink || []).find((e) => String(e.id) === String(linkedId))
+            || null;
+        const title = ev?.title || ('Agendapunt #' + linkedId);
+        let day = '—';
+        let month = '';
+        let time = '';
+        if (ev?.event_date) {
+            const d = new Date(String(ev.event_date).replace(' ', 'T'));
+            if (!Number.isNaN(d.getTime())) {
+                day = String(d.getDate());
+                month = d.toLocaleDateString('nl-NL', { month: 'short' }).replace('.', '').toUpperCase();
+                if (!(d.getHours() === 0 && d.getMinutes() === 0)) {
+                    time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+                }
+            }
+        }
+        const img = ev?.image_url
+            ? `<img src="${escapeHtml(ev.image_url)}" alt="">`
+            : '<span class="news-preview-agenda-placeholder"><i class="fas fa-calendar-alt"></i></span>';
+        const meta = ev?.location || 'Gekoppeld agendapunt';
+        return `
+            <div class="news-preview-agenda" aria-label="Gekoppeld agendapunt">
+                <div class="news-preview-agenda-date">
+                    <strong>${escapeHtml(day)}</strong>
+                    ${month ? `<span>${escapeHtml(month)}</span>` : ''}
+                    ${time ? `<span>${escapeHtml(time)}</span>` : ''}
+                </div>
+                <div class="news-preview-agenda-image">${img}</div>
+                <div class="news-preview-agenda-body">
+                    <strong>${escapeHtml(title)}</strong>
+                    <span>${escapeHtml(meta)}</span>
+                </div>
+            </div>`;
+    }
+
     function sanitizePreviewHtml(html) {
         const wrap = document.createElement('div');
         wrap.innerHTML = String(html || '');
@@ -1764,6 +1803,18 @@
                     });
                 }
             } catch (_) {}
+            if (article?.linked_event_id && !article.linked_event) {
+                const fromList = eventsForLink.find((e) => String(e.id) === String(article.linked_event_id));
+                if (fromList) {
+                    article.linked_event = fromList;
+                } else {
+                    try {
+                        const evOne = await fetch(`${apiBase}/org/events/${article.linked_event_id}`, { headers: authHeaders() });
+                        const evOneData = await evOne.json().catch(() => ({}));
+                        if (evOne.ok && evOneData.event) article.linked_event = evOneData.event;
+                    } catch (_) {}
+                }
+            }
             if (isPreview) {
                 const when = article?.published_at
                     ? new Date(article.published_at).toLocaleString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -1779,10 +1830,7 @@
                 const pdf = article?.pdf_url
                     ? `<p class="news-preview-meta"><a href="${escapeHtml(article.pdf_url)}" target="_blank" rel="noopener">PDF openen</a></p>`
                     : '';
-                const linkedEv = eventsForLink.find((e) => String(e.id) === String(article?.linked_event_id));
-                const agenda = article?.linked_event_id
-                    ? `<p class="news-preview-meta">Agenda: ${escapeHtml(linkedEv?._label || ('#' + article.linked_event_id))}</p>`
-                    : '';
+                const agenda = newsPreviewLinkedEventHtml(article, eventsForLink);
                 overlay.innerHTML = `
                     <div class="modal-content">
                         <div class="modal-header">
@@ -1794,7 +1842,7 @@
                             <h4 class="news-preview-title">${escapeHtml(article?.title || 'Artikel')}</h4>
                             ${previewThumbHtml(article?.image_url, article?.title || '')}
                             <div class="news-preview-body"></div>
-                            ${source}${video}${pdf}${agenda}
+                            ${agenda}${source}${video}${pdf}
                         </div>
                         <div class="modal-footer">
                             <button type="button" class="btn btn-secondary modal-close-btn">Sluiten</button>
