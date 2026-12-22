@@ -4,10 +4,9 @@ const NEWS_SHARE_BASE_URL = 'https://holwert.appenvloed.com/app-link/';
 /** Publieke pagina met Open Graph op eigen domein — voor Facebook-deelvenster */
 const NEWS_PUBLIC_SHARE_BASE_URL = 'https://holwert.appenvloed.com/nieuws/';
 /**
- * Fotogalerij-UI (onder nieuws-tekst). Uit tot de app-build met galerie-strip live is.
- * Zet op true + FTP admin/dashboard bij volgende store/TestFlight-release.
+ * Fotogalerij-UI (onder nieuws-tekst). Aan sinds store-versie 1.0.26 de galerie-strip toont.
  */
-const NEWS_GALLERY_UI_ENABLED = false;
+const NEWS_GALLERY_UI_ENABLED = true;
 
 function getNewsShareUrl(newsId) {
     return `${NEWS_SHARE_BASE_URL}?t=news&id=${Number(newsId)}`;

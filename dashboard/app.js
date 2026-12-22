@@ -21,10 +21,9 @@
     ];
 
     /**
-     * Fotogalerij-UI (onder nieuws-tekst). Uit tot de app-build met galerie-strip live is.
-     * Zet op true + FTP admin/dashboard bij volgende store/TestFlight-release.
+     * Fotogalerij-UI (onder nieuws-tekst). Aan sinds store-versie 1.0.26 de galerie-strip toont.
      */
-    const NEWS_GALLERY_UI_ENABLED = false;
+    const NEWS_GALLERY_UI_ENABLED = true;
 
     const ORG_CATEGORIES = [
         { id: 'vereniging', label: 'Vereniging' },
