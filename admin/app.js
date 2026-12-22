@@ -39,6 +39,25 @@ function stripHtmlForShareText(html, maxLen = 300) {
 const RICH_TEXT_BLOCK_TAG =
     /<\/?(?:p|div|h[1-6]|ul|ol|li|blockquote|section|article|figure|figcaption|picture|table|tr|td|th|thead|tbody)\b/i;
 
+function newsPreviewBrandColor(ev) {
+    const raw = String(ev?.organization_brand_color || '').trim();
+    return /^#[0-9A-Fa-f]{6}$/.test(raw) ? raw : '#1E3A8A';
+}
+
+function newsPreviewBrandText(hex) {
+    const h = String(hex || '').replace('#', '');
+    if (h.length !== 6) return '#FFFFFF';
+    const lin = (c) => {
+        c /= 255;
+        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    };
+    const r = parseInt(h.slice(0, 2), 16);
+    const g = parseInt(h.slice(2, 4), 16);
+    const b = parseInt(h.slice(4, 6), 16);
+    const lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    return lum >= 0.65 ? '#000000' : '#FFFFFF';
+}
+
 function newsPreviewLinkedEventHtml(article, escHtml) {
     const ev = article?.linked_event;
     const id = ev?.id || article?.linked_event_id;
@@ -62,19 +81,24 @@ function newsPreviewLinkedEventHtml(article, escHtml) {
     const img = ev?.image_url
         ? `<img src="${escHtml(ev.image_url)}" alt="">`
         : '<span class="news-preview-agenda-placeholder"><i class="fas fa-calendar-alt"></i></span>';
-    const meta = ev?.location || 'Gekoppeld agendapunt';
+    const meta = ev?.location || 'Bekijk in agenda';
+    const brand = newsPreviewBrandColor(ev);
+    const dateText = newsPreviewBrandText(brand);
     return `
-        <div class="news-preview-agenda" aria-label="Gekoppeld agendapunt">
-            <div class="news-preview-agenda-date">
-                <strong>${escHtml(day)}</strong>
-                ${month ? `<span>${escHtml(month)}</span>` : ''}
-                ${year ? `<span>${escHtml(year)}</span>` : ''}
-                ${time ? `<span class="news-preview-agenda-time">${escHtml(time)}</span>` : ''}
-            </div>
-            <div class="news-preview-agenda-image">${img}</div>
-            <div class="news-preview-agenda-body">
-                <strong>${escHtml(title)}</strong>
-                <span>${escHtml(meta)}</span>
+        <div class="news-preview-agenda-block">
+            <div class="news-preview-agenda-label">Agenda</div>
+            <div class="news-preview-agenda" aria-label="Gekoppeld agendapunt">
+                <div class="news-preview-agenda-date" style="background:${escHtml(brand)};color:${escHtml(dateText)}">
+                    <strong>${escHtml(day)}</strong>
+                    ${month ? `<span>${escHtml(month)}</span>` : ''}
+                    ${year ? `<span>${escHtml(year)}</span>` : ''}
+                    ${time ? `<span class="news-preview-agenda-time">${escHtml(time)}</span>` : ''}
+                </div>
+                <div class="news-preview-agenda-image">${img}</div>
+                <div class="news-preview-agenda-body">
+                    <strong>${escHtml(title)}</strong>
+                    <span>${escHtml(meta)}</span>
+                </div>
             </div>
         </div>`;
 }

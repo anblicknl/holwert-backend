@@ -958,11 +958,22 @@ body {
 }
 .news-preview-body p { margin: 0 0 0.75rem; }
 .news-preview-meta { margin: 10px 0 0; }
+.news-preview-agenda-block {
+    margin: 16px 0 8px;
+}
+.news-preview-agenda-label {
+    margin: 0 0 8px;
+    color: #64748b;
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
 .news-preview-agenda {
     display: flex;
     align-items: stretch;
     height: 110px;
-    margin: 16px 0 8px;
+    margin: 0;
     border: 1px solid #e5e7eb;
     border-radius: 12px;
     overflow: hidden;
