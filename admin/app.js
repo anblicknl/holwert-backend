@@ -5975,36 +5975,43 @@ class HolwertAdmin {
 
     async viewNews(newsId) {
         try {
-            console.log('🔍 viewNews called with ID:', newsId);
-            const response = await fetch(`${this.apiBaseUrl}/admin/news`, {
+            const id = parseInt(newsId, 10);
+            if (!Number.isFinite(id)) {
+                this.showNotification('Nieuws artikel niet gevonden', 'error');
+                return;
+            }
+            // Altijd het ene artikel ophalen. De lijst-API geeft standaard maar 20 items;
+            // de nieuwspagina toont er 50, dus oudere berichten vielen buiten de preview.
+            const response = await fetch(`${this.apiBaseUrl}/admin/news/${id}`, {
                 headers: {
                     'Authorization': `Bearer ${this.token}`
                 }
             });
 
-            console.log('📡 Response status:', response.status);
-            
             if (response.ok) {
                 const data = await response.json();
-                console.log('📦 All news:', data.news.length);
-                const article = data.news.find(n => n.id === newsId);
-                
-                console.log('📰 Found article:', article ? 'YES' : 'NO');
-                
+                const article = data.article;
                 if (article) {
-                    console.log('🎬 Calling showNewsModal');
+                    if (article.linked_event_id) {
+                        try {
+                            const evRes = await fetch(`${this.apiBaseUrl}/admin/events/${article.linked_event_id}`, {
+                                headers: { 'Authorization': `Bearer ${this.token}` },
+                            });
+                            if (evRes.ok) {
+                                const evData = await evRes.json();
+                                article.linked_event = evData.event || null;
+                            }
+                        } catch (_) {}
+                    }
                     this.showNewsModal(article);
                 } else {
-                    console.error('❌ Article not found with ID:', newsId);
                     this.showNotification('Nieuws artikel niet gevonden', 'error');
                 }
             } else {
-                console.error('❌ Response not OK:', response.status);
                 this.showNotification('Fout bij laden nieuws artikel', 'error');
             }
         } catch (error) {
-            console.error('💥 Error viewing news:', error);
-            console.error('Stack:', error.stack);
+            console.error('Error viewing news:', error);
             this.showNotification('Fout bij laden nieuws artikel', 'error');
         }
     }
@@ -6088,6 +6095,12 @@ class HolwertAdmin {
                         <div class="news-meta-item">
                             <i class="fas fa-building"></i>
                             <span>${article.organization_name}</span>
+                        </div>
+                    ` : ''}
+                    ${article.linked_event_id ? `
+                        <div class="news-meta-item">
+                            <i class="fas fa-calendar-check"></i>
+                            <span>Agenda: ${this.escHtml(article.linked_event?.title || ('#' + article.linked_event_id))}</span>
                         </div>
                     ` : ''}
                 </div>
