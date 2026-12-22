@@ -133,12 +133,14 @@
         const title = ev?.title || ('Agendapunt #' + linkedId);
         let day = '—';
         let month = '';
+        let year = '';
         let time = '';
         if (ev?.event_date) {
             const d = new Date(String(ev.event_date).replace(' ', 'T'));
             if (!Number.isNaN(d.getTime())) {
                 day = String(d.getDate());
                 month = d.toLocaleDateString('nl-NL', { month: 'short' }).replace('.', '').toUpperCase();
+                year = String(d.getFullYear());
                 if (!(d.getHours() === 0 && d.getMinutes() === 0)) {
                     time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
                 }
@@ -153,7 +155,8 @@
                 <div class="news-preview-agenda-date">
                     <strong>${escapeHtml(day)}</strong>
                     ${month ? `<span>${escapeHtml(month)}</span>` : ''}
-                    ${time ? `<span>${escapeHtml(time)}</span>` : ''}
+                    ${year ? `<span>${escapeHtml(year)}</span>` : ''}
+                    ${time ? `<span class="news-preview-agenda-time">${escapeHtml(time)}</span>` : ''}
                 </div>
                 <div class="news-preview-agenda-image">${img}</div>
                 <div class="news-preview-agenda-body">

@@ -961,29 +961,42 @@ body {
 .news-preview-agenda {
     display: flex;
     align-items: stretch;
-    margin-top: 16px;
+    height: 110px;
+    margin: 16px 0 8px;
     border: 1px solid #e5e7eb;
-    border-radius: 10px;
+    border-radius: 12px;
     overflow: hidden;
     background: #fff;
 }
 .news-preview-agenda-date {
-    min-width: 64px;
+    width: 72px;
+    min-width: 72px;
     background: #1E3A8A;
     color: #fff;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 8px 6px;
+    padding: 10px 8px;
     line-height: 1.15;
     text-align: center;
 }
-.news-preview-agenda-date strong { font-size: 1.15rem; }
-.news-preview-agenda-date span { font-size: 0.72rem; letter-spacing: 0.04em; }
+.news-preview-agenda-date strong {
+    font-size: 1.25rem;
+    font-weight: 700;
+    line-height: 1.1;
+}
+.news-preview-agenda-date span {
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    margin-top: 2px;
+}
+.news-preview-agenda-time { margin-top: 4px !important; }
 .news-preview-agenda-image {
     width: 72px;
-    min-height: 72px;
+    min-width: 72px;
+    height: 100%;
     background: #f1f5f9;
     display: flex;
     align-items: center;
@@ -993,19 +1006,32 @@ body {
 .news-preview-agenda-image img {
     width: 100%;
     height: 100%;
+    max-width: none;
     object-fit: cover;
+    border-radius: 0;
+    margin: 0;
+    display: block;
 }
-.news-preview-agenda-placeholder { color: #94a3b8; font-size: 1.25rem; }
+.news-preview-agenda-placeholder { color: #94a3b8; font-size: 1.35rem; }
 .news-preview-agenda-body {
     flex: 1;
-    padding: 10px 12px;
+    min-width: 0;
+    padding: 12px 14px;
     display: flex;
     flex-direction: column;
-    justify-content: center;
-    gap: 4px;
+    justify-content: space-between;
+    gap: 8px;
 }
-.news-preview-agenda-body strong { color: #111827; font-size: 0.95rem; }
-.news-preview-agenda-body span { color: #64748b; font-size: 0.82rem; }
+.news-preview-agenda-body strong {
+    color: #111827;
+    font-size: 0.98rem;
+    font-weight: 700;
+    line-height: 1.3;
+}
+.news-preview-agenda-body span {
+    color: #64748b;
+    font-size: 0.82rem;
+}
 
 .editor-toolbar { display: flex; gap: 4px; margin-bottom: 4px; }
 .editor-btn {
