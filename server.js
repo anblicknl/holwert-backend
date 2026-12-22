@@ -899,12 +899,15 @@ async function fetchPublicLinkedEvent(linkedEventId) {
   const id = normalizeLinkedEventId(linkedEventId);
   if (!id) return null;
   try {
+    // Publieke agenda filtert niet op events.is_published (die kolom bestaat
+    // in de live events-tabel niet). Een filter daarop liet de query falen,
+    // waarna het gekoppelde agendapunt uit het nieuwsdetail verdween.
     const r = await executeQuery(
       `SELECT e.id, e.title, e.event_date, e.event_end_date, e.location, e.organization_id, e.image_url,
               o.name AS organization_name, o.brand_color AS organization_brand_color, o.logo_url AS organization_logo
        FROM events e
        LEFT JOIN organizations o ON o.id = e.organization_id
-       WHERE e.id = ? AND (e.is_published = true OR e.is_published = 1)
+       WHERE e.id = ?
        LIMIT 1`,
       [id]
     );
