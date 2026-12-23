@@ -14,6 +14,17 @@ require('dotenv').config();
 const orgProfileBlocks = require('./orgProfileBlocks');
 const publicFallback = require('./publicDataFallback');
 const {
+  parseUpdatedSince,
+  mysqlAmsterdam,
+  parseIdList,
+  parseBoolFlag,
+  organizationType,
+  withNewsWebsiteFields,
+  withEventWebsiteFields,
+  withOrganizationWebsiteFields,
+  createWebsiteSync,
+} = require('./websiteSync');
+const {
   folderSegmentForOrgUpload,
   uploadFileBufferToSharedHosting,
   uploadImageBufferToSharedHosting,
@@ -808,6 +819,8 @@ async function executeQuery(query, params = []) {
   }
 }
 
+const websiteSync = createWebsiteSync({ executeQuery });
+
 // Helper voor INSERT queries met LAST_INSERT_ID (MySQL equivalent van RETURNING)
 async function executeInsert(query, params = []) {
   let mysqlQuery = query.replace(/\$(\d+)/g, '?');
@@ -1118,6 +1131,14 @@ async function deleteOrganizationAndRelated(orgId) {
   } catch (e) {
     console.warn('[org-delete] news_user_opens:', e.message);
   }
+  try {
+    const doomedNews = await executeQuery('SELECT id FROM news WHERE organization_id = ?', [orgId]);
+    for (const row of doomedNews.rows || []) await websiteSync.recordDeletion('news', row.id);
+    const doomedEvents = await executeQuery('SELECT id FROM events WHERE organization_id = ?', [orgId]);
+    for (const row of doomedEvents.rows || []) await websiteSync.recordDeletion('event', row.id);
+  } catch (e) {
+    console.warn('[org-delete] website deletions:', e.message);
+  }
   await executeQuery('DELETE FROM news WHERE organization_id = ?', [orgId]);
   await executeQuery('DELETE FROM events WHERE organization_id = ?', [orgId]);
   if (userIds.length) {
@@ -1126,6 +1147,7 @@ async function deleteOrganizationAndRelated(orgId) {
 
   const result = await executeQuery('DELETE FROM organizations WHERE id = ?', [orgId]);
   if (!result.rowCount) return { ok: false, status: 404, error: 'Organization not found' };
+  await websiteSync.recordDeletion('organization', orgId);
 
   return { ok: true, name: orgCheck.rows[0].name };
 }
@@ -1359,7 +1381,8 @@ app.get('/api/health', async (req, res) => {
     
     res.json({ 
       status: 'OK', 
-      apiVersion: 'org-approve-mail-ondernemer-fix',
+      apiVersion: 'holwert-frl-sync-1',
+      timezone: 'Europe/Amsterdam',
       timestamp: new Date().toISOString(),
       environment: process.env.NODE_ENV || 'development',
       database: `Connected to MySQL (${dbHost}/${dbName})`
@@ -2070,6 +2093,7 @@ async function ensureNewsColumns() {
     ['followers_notified_at', 'DATETIME NULL'],
     ['linked_event_id', 'INT NULL'],
     ['gallery_json', 'TEXT NULL'],
+    ['show_on_website', 'TINYINT(1) NOT NULL DEFAULT 1'],
     ['open_count', 'INT NOT NULL DEFAULT 0'],
     ['user_open_count', 'INT NOT NULL DEFAULT 0'],
   ];
@@ -2218,6 +2242,7 @@ async function ensureOrgColumns() {
     { name: 'is_ondernemer', sql: `ALTER TABLE organizations ADD COLUMN is_ondernemer BOOLEAN DEFAULT false` },
     { name: 'rss_feed_url', sql: `ALTER TABLE organizations ADD COLUMN rss_feed_url VARCHAR(2000) NULL` },
     { name: 'rss_last_synced_at', sql: `ALTER TABLE organizations ADD COLUMN rss_last_synced_at DATETIME NULL` },
+    { name: 'show_on_website', sql: `ALTER TABLE organizations ADD COLUMN show_on_website TINYINT(1) NOT NULL DEFAULT 1` },
   ];
   let allOk = true;
   for (const col of cols) {
@@ -2284,9 +2309,13 @@ app.get('/api/news', async (req, res) => {
   const pageValue = Math.max(parseInt(page) || 1, 1);
   const offset = (pageValue - 1) * limitValue;
   const minimalMode = minimal === 'true';
+  const orgIds = parseIdList(organization_id);
+  const updatedSince = parseUpdatedSince(req.query.updated_since || req.query.updated_after);
+  const showOnWebsite = parseBoolFlag(req.query.show_on_website);
 
   const liveNews = async () => {
     await ensureNewsColumns();
+    await websiteSync.ensureTables().catch((e) => console.warn('[websiteSync]', e.message));
     await ensureBookmarksTable();
     flushDueScheduledNewsPushes().catch(() => {});
 
@@ -2310,6 +2339,7 @@ app.get('/api/news', async (req, res) => {
         ${minimalMode ? `'' as content` : `COALESCE(n.content, '') as content`},
         LEFT(COALESCE(n.content, ''), 2000) as excerpt,
         n.image_url, n.youtube_url, n.source_name, n.source_url, n.pdf_url, n.reactions_open,
+        n.gallery_json, n.show_on_website,
         n.created_at, 
         n.updated_at, 
         COALESCE(n.published_at, n.created_at) as published_at,
@@ -2327,9 +2357,12 @@ app.get('/api/news', async (req, res) => {
     `;
 
     if (userId) params.push(userId);
-    if (organization_id) {
+    if (orgIds.length === 1) {
       query += ` AND n.organization_id = ?`;
-      params.push(parseInt(organization_id));
+      params.push(orgIds[0]);
+    } else if (orgIds.length > 1) {
+      query += ` AND n.organization_id IN (${orgIds.map(() => '?').join(',')})`;
+      params.push(...orgIds);
     }
     if (category) {
       query += ` AND (n.category = ? OR n.custom_category = ?)`;
@@ -2340,14 +2373,26 @@ app.get('/api/news', async (req, res) => {
       query += ` AND (n.title LIKE ? OR n.excerpt LIKE ? OR n.content LIKE ? OR o.name LIKE ?)`;
       params.push(s, s, s, s);
     }
+    if (updatedSince) {
+      query += ` AND n.updated_at >= ?`;
+      params.push(mysqlAmsterdam(updatedSince));
+    }
+    if (showOnWebsite === true) {
+      query += ` AND (n.show_on_website = 1 OR n.show_on_website IS NULL)`;
+    } else if (showOnWebsite === false) {
+      query += ` AND n.show_on_website = 0`;
+    }
     query += ` ORDER BY COALESCE(n.published_at, n.created_at) DESC, n.id DESC LIMIT ? OFFSET ?`;
     params.push(limitValue, offset);
 
     const countParams = [];
     let countQuery = `SELECT COUNT(*) as total FROM news n LEFT JOIN organizations o ON n.organization_id = o.id WHERE ${sqlNewsPubliclyVisible('n')}`;
-    if (organization_id) {
+    if (orgIds.length === 1) {
       countQuery += ` AND n.organization_id = ?`;
-      countParams.push(parseInt(organization_id));
+      countParams.push(orgIds[0]);
+    } else if (orgIds.length > 1) {
+      countQuery += ` AND n.organization_id IN (${orgIds.map(() => '?').join(',')})`;
+      countParams.push(...orgIds);
     }
     if (category) {
       countQuery += ` AND (n.category = ? OR n.custom_category = ?)`;
@@ -2357,6 +2402,15 @@ app.get('/api/news', async (req, res) => {
       const s = `%${String(search)}%`;
       countQuery += ` AND (n.title LIKE ? OR n.excerpt LIKE ? OR n.content LIKE ? OR o.name LIKE ?)`;
       countParams.push(s, s, s, s);
+    }
+    if (updatedSince) {
+      countQuery += ` AND n.updated_at >= ?`;
+      countParams.push(mysqlAmsterdam(updatedSince));
+    }
+    if (showOnWebsite === true) {
+      countQuery += ` AND (n.show_on_website = 1 OR n.show_on_website IS NULL)`;
+    } else if (showOnWebsite === false) {
+      countQuery += ` AND n.show_on_website = 0`;
     }
 
     const [result, countResult] = await Promise.all([
@@ -2369,7 +2423,13 @@ app.get('/api/news', async (req, res) => {
       const cleanExcerpt = minimalMode
         ? stripHtmlForPreview(article.excerpt, 120)
         : stripHtmlForPreview(article.excerpt, 0);
-      const item = sanitizeListNewsItem({ ...article, excerpt: cleanExcerpt });
+      const gallery = parseNewsGalleryFromRow(article.gallery_json);
+      const item = withNewsWebsiteFields(sanitizeListNewsItem({
+        ...article,
+        excerpt: cleanExcerpt,
+        gallery,
+        gallery_json: undefined,
+      }));
       if (!minimalMode) {
         item.image_variants = {
           original: item.image_url,
@@ -2394,7 +2454,7 @@ app.get('/api/news', async (req, res) => {
   };
 
   const isDefaultSnapshot =
-    pageValue === 1 && !organization_id && !category && !search;
+    pageValue === 1 && !organization_id && !category && !search && !updatedSince && showOnWebsite == null;
 
   if (isDefaultSnapshot) {
     await publicFallback.sendPublicOrFallback(res, {
@@ -3451,7 +3511,7 @@ app.get('/api/news/:id', async (req, res) => {
       const result = await executeQuery(`
       SELECT n.id, n.title, COALESCE(n.content, '') as content, n.excerpt,
              n.image_url, n.youtube_url, n.source_name, n.source_url, n.pdf_url, n.reactions_open,
-             n.linked_event_id, n.gallery_json,
+             n.linked_event_id, n.gallery_json, n.show_on_website,
              n.created_at, n.updated_at, 
              COALESCE(n.published_at, n.created_at) as published_at,
              n.category, n.custom_category, n.is_published,
@@ -3515,6 +3575,7 @@ app.get('/api/news/:id', async (req, res) => {
           linked_event,
           gallery_json: undefined,
           gallery,
+          ...withNewsWebsiteFields({ id: article.id, title: article.title, published_at: article.published_at, created_at: article.created_at, updated_at: article.updated_at, show_on_website: article.show_on_website }),
         }
       };
     },
@@ -3742,6 +3803,10 @@ app.post('/api/news', authenticateToken, async (req, res) => {
       extraSets.push('reactions_open = ?');
       extraVals.push(reactionsOpenFlag(req.body.reactions_open) ? 1 : 0);
     }
+    if (req.body.show_on_website !== undefined) {
+      extraSets.push('show_on_website = ?');
+      extraVals.push(parseBoolFlag(req.body.show_on_website) === false ? 0 : 1);
+    }
     if (extraSets.length) {
       extraVals.push(insertResult.insertId);
       await executeQuery(`UPDATE news SET ${extraSets.join(', ')} WHERE id = ?`, extraVals);
@@ -3768,6 +3833,14 @@ app.post('/api/news', authenticateToken, async (req, res) => {
       console.log(
         `[news] push uitgesteld (gepland) newsId=${newArticle.id} at=${newArticle.published_at}`
       );
+    }
+    if (isPublished && !scheduledForLater) {
+      websiteSync.notifyWebsite({
+        type: 'news',
+        id: newArticle.id,
+        action: 'created',
+        organization_id: organization_id || null,
+      });
     }
 
     // Invalidate cache for news endpoints
@@ -5423,7 +5496,7 @@ app.get('/api/admin/news/:id', authenticateToken, async (req, res) => {
       SELECT n.id, n.title, COALESCE(n.content, '') as content, n.excerpt, n.image_url, n.youtube_url, n.source_name, n.source_url, n.pdf_url, n.reactions_open, n.linked_event_id, n.gallery_json, n.organization_id,
              n.created_at, n.updated_at, 
              COALESCE(n.published_at, n.created_at) as published_at,
-             n.category, n.custom_category, n.is_published,
+             n.category, n.custom_category, n.is_published, n.show_on_website,
              u.first_name, u.last_name, o.name as organization_name, o.logo_url as organization_logo
       FROM news n
       LEFT JOIN users u ON n.author_id = u.id
@@ -5579,6 +5652,11 @@ app.put('/api/admin/news/:id', authenticateToken, requireAdmin, async (req, res)
         updateFields.push('followers_notified_at = NULL');
       }
     }
+
+    if (req.body.show_on_website !== undefined) {
+      updateFields.push('show_on_website = ?');
+      values.push(parseBoolFlag(req.body.show_on_website) === false ? 0 : 1);
+    }
     
     // Handle published_at: gebruik waarde uit request, of zet automatisch bij publicatie
     if (published_at !== undefined && published_at !== null && published_at !== '') {
@@ -5639,6 +5717,16 @@ app.put('/api/admin/news/:id', authenticateToken, requireAdmin, async (req, res)
     const updatedArticle = result.rows[0];
     const orgIdForPush = updatedArticle.organization_id ?? organization_id;
     const nowPublished = !!updatedArticle.is_published;
+    if (wasPublished && !nowPublished) {
+      await websiteSync.recordDeletion('news', id);
+    } else if (nowPublished) {
+      websiteSync.notifyWebsite({
+        type: 'news',
+        id: Number(id),
+        action: wasPublished ? 'updated' : 'created',
+        organization_id: orgIdForPush,
+      });
+    }
     const scheduledForLater =
       nowPublished && isNewsPublishAtInFuture(updatedArticle.published_at);
     if (nowPublished && orgIdForPush && !wasPublished && !scheduledForLater) {
@@ -5723,6 +5811,14 @@ app.post('/api/admin/news/:id/publish', authenticateToken, requireAdmin, async (
     } else if (scheduledForLater) {
       console.log(`[news] push uitgesteld (gepland) newsId=${id} at=${publishedAt}`);
     }
+    if (!scheduledForLater) {
+      websiteSync.notifyWebsite({
+        type: 'news',
+        id: Number(id),
+        action: wasPublished ? 'updated' : 'created',
+        organization_id: prevArticle.organization_id,
+      });
+    }
     invalidateCache('/api/news');
     invalidateCache(`/api/news/${id}`);
     invalidateCache('/api/featured');
@@ -5762,6 +5858,7 @@ app.delete('/api/admin/news/:id', authenticateToken, requireAdmin, async (req, r
     if (!result.rowCount) {
       return res.status(404).json({ error: 'Article not found' });
     }
+    await websiteSync.recordDeletion('news', id);
     await executeQuery('DELETE FROM bookmarks WHERE news_id = ?', [id]).catch(() => {});
     await executeQuery('DELETE FROM news_reactions WHERE news_id = ?', [id]).catch(() => {});
     await executeQuery('DELETE FROM news_user_opens WHERE news_id = ?', [id]).catch(() => {});
@@ -6108,7 +6205,7 @@ app.get('/api/admin/organizations/:id', authenticateToken, requireAdmin, async (
     }
     
     const result = await executeQuery(
-      `SELECT id, name, category, description, bio, is_approved, is_ondernemer, website, email, show_email, phone, whatsapp, address, 
+      `SELECT id, name, category, description, bio, is_approved, is_ondernemer, show_on_website, website, email, show_email, phone, whatsapp, address, 
               facebook, instagram, twitter, linkedin, brand_color, logo_url, privacy_statement, rss_feed_url, rss_last_synced_at, created_at, updated_at
        FROM organizations 
        WHERE id = $1`,
@@ -6643,6 +6740,9 @@ app.put('/api/admin/organizations/:id', authenticateToken, requireAdmin, async (
         : String(rss_feed_url).trim().slice(0, 2000);
       sets.push(`rss_feed_url = ${push(rss)}`);
     }
+    if (req.body.show_on_website !== undefined) {
+      sets.push(`show_on_website = ${push(parseBoolFlag(req.body.show_on_website) === false ? 0 : 1)}`);
+    }
     if (!sets.length) return res.status(400).json({ error: 'No fields to update' });
     params.push(id);
     
@@ -6672,6 +6772,15 @@ app.put('/api/admin/organizations/:id', authenticateToken, requireAdmin, async (
     const nowApproved = isOrganizationApprovedValue(result.rows[0]?.is_approved);
     if (nowApproved && !wasApprovedBefore) {
       await queueNewOrganizationPush(id, wasApprovedBefore);
+    }
+    if (wasApprovedBefore && !nowApproved) {
+      await websiteSync.recordDeletion('organization', id);
+    } else if (nowApproved) {
+      websiteSync.notifyWebsite({
+        type: 'organization',
+        id: Number(id),
+        action: wasApprovedBefore ? 'updated' : 'created',
+      });
     }
 
     res.json({ organization: result.rows[0] });
@@ -6971,6 +7080,11 @@ app.post('/api/admin/organizations/:id/approve', authenticateToken, requireAdmin
     invalidateCache('/api/admin/pending');
 
     await queueNewOrganizationPush(orgId, wasApprovedBefore);
+    websiteSync.notifyWebsite({
+      type: 'organization',
+      id: Number(orgId),
+      action: wasApprovedBefore ? 'updated' : 'created',
+    });
 
     res.json({
       message: 'Organisatie goedgekeurd',
@@ -6994,6 +7108,7 @@ app.post('/api/admin/organizations/:id/reject', authenticateToken, requireAdmin,
     const { id } = req.params;
     const result = await executeQuery('UPDATE organizations SET is_approved = false WHERE id = ?', [id]);
     if (!result.rowCount) return res.status(404).json({ error: 'Organization not found' });
+    await websiteSync.recordDeletion('organization', id);
     
     // Invalidate cache
     invalidateCache('/api/admin/organizations');
@@ -7274,10 +7389,17 @@ app.get('/api/events', async (req, res) => {
   const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 500) : 20;
   const { organization_id, status } = req.query;
   const offset = (page - 1) * limit;
-  const hasOrgScope = organization_id != null && String(organization_id).trim() !== '';
-  const showOnlyUpcoming = hasOrgScope
-    ? req.query.upcoming === 'true'
-    : req.query.upcoming !== 'false';
+  const orgIds = parseIdList(organization_id);
+  const hasOrgScope = orgIds.length > 0;
+  const updatedSince = parseUpdatedSince(req.query.updated_since || req.query.updated_after);
+  const includePast = req.query.include_past === 'true' || req.query.include_past === '1';
+  const fromDate = req.query.from ? String(req.query.from).slice(0, 10) : '';
+  const toDate = req.query.to ? String(req.query.to).slice(0, 10) : '';
+  const showOnlyUpcoming = updatedSince || includePast || fromDate || toDate
+    ? false
+    : hasOrgScope
+      ? req.query.upcoming === 'true'
+      : req.query.upcoming !== 'false';
 
   const liveEvents = async () => {
     await ensureEventColumns();
@@ -7292,13 +7414,28 @@ app.get('/api/events', async (req, res) => {
     if (showOnlyUpcoming) {
       query += sqlEventUpcomingCutoff('e');
     }
-    if (organization_id) {
+    if (orgIds.length === 1) {
       query += ` AND e.organization_id = ?`;
-      params.push(parseInt(organization_id, 10));
+      params.push(orgIds[0]);
+    } else if (orgIds.length > 1) {
+      query += ` AND e.organization_id IN (${orgIds.map(() => '?').join(',')})`;
+      params.push(...orgIds);
     }
     if (status) {
       query += ` AND e.status = ?`;
       params.push(status);
+    }
+    if (updatedSince) {
+      query += ` AND e.updated_at >= ?`;
+      params.push(mysqlAmsterdam(updatedSince));
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) {
+      query += ` AND GREATEST(e.event_date, COALESCE(e.event_end_date, e.event_date)) >= ?`;
+      params.push(fromDate);
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(toDate)) {
+      query += ` AND e.event_date <= ?`;
+      params.push(`${toDate} 23:59:59`);
     }
     query += sqlPublicEventVisibility('e', 'o');
     let orderClause = 'ORDER BY e.event_date ASC';
@@ -7327,13 +7464,28 @@ app.get('/api/events', async (req, res) => {
     if (showOnlyUpcoming) {
       countSql += sqlEventUpcomingCutoff('e');
     }
-    if (organization_id) {
+    if (orgIds.length === 1) {
       countSql += ` AND e.organization_id = ?`;
-      countParams.push(parseInt(organization_id, 10));
+      countParams.push(orgIds[0]);
+    } else if (orgIds.length > 1) {
+      countSql += ` AND e.organization_id IN (${orgIds.map(() => '?').join(',')})`;
+      countParams.push(...orgIds);
     }
     if (status) {
       countSql += ` AND e.status = ?`;
       countParams.push(status);
+    }
+    if (updatedSince) {
+      countSql += ` AND e.updated_at >= ?`;
+      countParams.push(mysqlAmsterdam(updatedSince));
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) {
+      countSql += ` AND GREATEST(e.event_date, COALESCE(e.event_end_date, e.event_date)) >= ?`;
+      countParams.push(fromDate);
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(toDate)) {
+      countSql += ` AND e.event_date <= ?`;
+      countParams.push(`${toDate} 23:59:59`);
     }
     countSql += sqlPublicEventVisibility('e', 'o');
 
@@ -7342,7 +7494,7 @@ app.get('/api/events', async (req, res) => {
       executeQuery(countSql, countParams)
     ]);
 
-    const events = (result.rows || []).map(normalizePublicEventRow);
+    const events = (result.rows || []).map((row) => withEventWebsiteFields(normalizePublicEventRow(row)));
     const total = parseInt(countResult.rows?.[0]?.total ?? 0, 10) || 0;
 
     return {
@@ -7357,7 +7509,7 @@ app.get('/api/events', async (req, res) => {
   };
 
   // Snapshot alleen algemene agenda (page 1, geen org-filter)
-  const isDefaultSnapshot = page === 1 && !hasOrgScope && !status && showOnlyUpcoming;
+  const isDefaultSnapshot = page === 1 && !hasOrgScope && !status && showOnlyUpcoming && !updatedSince;
 
   if (isDefaultSnapshot) {
     await publicFallback.sendPublicOrFallback(res, {
@@ -7425,7 +7577,7 @@ app.get('/api/events/:id', async (req, res) => {
       if (!result.rows || result.rows.length === 0) {
         return { __notFound: true, error: 'Event not found' };
       }
-      return { event: normalizePublicEventRow(result.rows[0]) };
+      return { event: withEventWebsiteFields(normalizePublicEventRow(result.rows[0])) };
     },
   });
 });
@@ -7577,6 +7729,12 @@ app.post('/api/admin/events', authenticateToken, requireAdmin, async (req, res) 
         notifyFollowersOfEvent(organization_id, newEvent.id, title, event_date),
       );
     }
+    websiteSync.notifyWebsite({
+      type: 'event',
+      id: newEvent.id,
+      action: 'created',
+      organization_id: organization_id || null,
+    });
     
     res.status(201).json({ event: newEvent });
   } catch (error) {
@@ -7630,6 +7788,12 @@ app.put('/api/admin/events/:id', authenticateToken, requireAdmin, async (req, re
         cleanupHostedPdfIfUnreferenced(oldPdfUrl).catch(() => {});
       }
     }
+    websiteSync.notifyWebsite({
+      type: 'event',
+      id: Number(id),
+      action: 'updated',
+      organization_id: fetchResult.rows[0].organization_id,
+    });
     res.json({ event: fetchResult.rows[0] });
   } catch (error) {
     console.error('Update event error:', error);
@@ -7672,6 +7836,12 @@ app.post('/api/admin/events/:id/publish', authenticateToken, requireAdmin, async
     invalidateCache('/api/admin/moderation/count');
     invalidateCache('/api/admin/dashboard');
     invalidateCache('/api/admin/pending');
+    websiteSync.notifyWebsite({
+      type: 'event',
+      id: Number(id),
+      action: wasPublished ? 'updated' : 'created',
+      organization_id: prevEvent.organization_id,
+    });
     res.json({ message: 'Evenement gepubliceerd' });
   } catch (error) {
     console.error('Publish event error:', error);
@@ -7687,6 +7857,7 @@ app.delete('/api/admin/events/:id', authenticateToken, requireAdmin, async (req,
     const oldPdfUrl = prev.rows?.[0]?.pdf_url || null;
     const result = await executeQuery('DELETE FROM events WHERE id = ?', [id]);
     if (!result.rowCount) return res.status(404).json({ error: 'Event not found' });
+    await websiteSync.recordDeletion('event', id);
     if (oldPdfUrl) {
       cleanupHostedPdfIfUnreferenced(oldPdfUrl).catch(() => {});
     }
@@ -8674,7 +8845,7 @@ app.get('/api/org/profile', authenticateToken, requireOrgPortal, async (req, res
     const orgId = req.organizationId;
     const result = await executeQuery(
       `SELECT id, name, category, description, bio, website, email, show_email, phone, whatsapp, address,
-       facebook, instagram, twitter, linkedin, brand_color, logo_url, privacy_statement, rss_feed_url, rss_last_synced_at, is_approved, created_at, updated_at
+       facebook, instagram, twitter, linkedin, brand_color, logo_url, privacy_statement, rss_feed_url, rss_last_synced_at, is_approved, show_on_website, created_at, updated_at
        FROM organizations WHERE id = ?`,
       [orgId]
     );
@@ -8711,6 +8882,7 @@ app.put('/api/org/profile', authenticateToken, requireOrgPortal, async (req, res
       'logo_url',
       'privacy_statement',
       'rss_feed_url',
+      'show_on_website',
     ];
     if (raw.name !== undefined) {
       const nm = raw.name != null ? String(raw.name).trim() : '';
@@ -8726,6 +8898,7 @@ app.put('/api/org/profile', authenticateToken, requireOrgPortal, async (req, res
         if (key === 'name') v = String(v).trim();
         if (key === 'category') v = normalizeOrgCategory(v);
         if (key === 'show_email') v = !!v; // zorg dat het altijd een boolean is
+        if (key === 'show_on_website') v = parseBoolFlag(v) === false ? 0 : 1;
         if (key === 'rss_feed_url') {
           v = v == null || String(v).trim() === '' ? null : String(v).trim().slice(0, 2000);
         }
@@ -8738,10 +8911,11 @@ app.put('/api/org/profile', authenticateToken, requireOrgPortal, async (req, res
     await executeQuery(`UPDATE organizations SET ${sets.join(', ')}, updated_at = NOW() WHERE id = ?`, values);
     const updated = await executeQuery(
       `SELECT id, name, category, description, bio, website, email, phone, whatsapp, address,
-       facebook, instagram, twitter, linkedin, brand_color, logo_url, privacy_statement, rss_feed_url, rss_last_synced_at, is_approved, updated_at
+       facebook, instagram, twitter, linkedin, brand_color, logo_url, privacy_statement, rss_feed_url, rss_last_synced_at, is_approved, show_on_website, updated_at
        FROM organizations WHERE id = ?`,
       [orgId]
     );
+    websiteSync.notifyWebsite({ type: 'organization', id: orgId, action: 'updated' });
     res.json({ organization: updated.rows[0] });
   } catch (error) {
     console.error('PUT /api/org/profile error:', error);
@@ -9245,7 +9419,7 @@ app.get('/api/org/news/:id', authenticateToken, requireOrgPortal, async (req, re
     await ensureNewsColumns();
     const orgId = req.organizationId;
     const result = await executeQuery(
-      'SELECT id, title, content, excerpt, category, custom_category, image_url, youtube_url, source_name, source_url, pdf_url, linked_event_id, gallery_json, is_published, open_count, user_open_count, reactions_open, COALESCE(published_at, created_at) as published_at, organization_id, author_id, created_at, updated_at FROM news WHERE id = ? AND organization_id = ?',
+      'SELECT id, title, content, excerpt, category, custom_category, image_url, youtube_url, source_name, source_url, pdf_url, linked_event_id, gallery_json, is_published, show_on_website, open_count, user_open_count, reactions_open, COALESCE(published_at, created_at) as published_at, organization_id, author_id, created_at, updated_at FROM news WHERE id = ? AND organization_id = ?',
       [req.params.id, orgId]
     );
     if (!result.rows?.length) return res.status(404).json({ error: 'Artikel niet gevonden' });
@@ -9317,6 +9491,12 @@ app.post('/api/org/news', authenticateToken, requireOrgPortal, async (req, res) 
       id = fallback.rows?.[0]?.id;
       if (id) console.warn('[POST /api/org/news] insertId ontbrak; fallback id=', id);
     }
+    if (id && req.body.show_on_website !== undefined) {
+      await executeQuery('UPDATE news SET show_on_website = ? WHERE id = ?', [
+        parseBoolFlag(req.body.show_on_website) === false ? 0 : 1,
+        id,
+      ]).catch((e) => console.warn('[org news] show_on_website:', e.message));
+    }
     invalidatePublicNewsCaches(id);
     const row = await executeQuery('SELECT id, title, excerpt, is_published, COALESCE(published_at, created_at) as published_at, organization_id, created_at FROM news WHERE id = ?', [id]);
     if (!row.rows?.length) {
@@ -9330,6 +9510,9 @@ app.post('/api/org/news', authenticateToken, requireOrgPortal, async (req, res) 
       );
     } else if (scheduledForLater) {
       console.log(`[news] push uitgesteld (gepland) newsId=${id} at=${created.published_at}`);
+    }
+    if (isPublished && !scheduledForLater) {
+      websiteSync.notifyWebsite({ type: 'news', id, action: 'created', organization_id: orgId });
     }
     res.status(201).json({ article: created, scheduled: scheduledForLater });
   } catch (error) {
@@ -9351,6 +9534,7 @@ app.put('/api/org/news/:id', authenticateToken, requireOrgPortal, async (req, re
     }
     const wasPublished = !!existing.rows[0].is_published;
     const oldPdfUrl = existing.rows[0].pdf_url || null;
+    const showOnWebsite = req.body.show_on_website;
     let linkedEventId;
     try {
       linkedEventId = await assertOrgOwnsLinkedEvent(orgId, linked_event_id);
@@ -9382,13 +9566,15 @@ app.put('/api/org/news/:id', authenticateToken, requireOrgPortal, async (req, re
     if (linkedEventId !== undefined) updateParams.push(linkedEventId);
     const galleryClause = gallerySer !== undefined ? ', gallery_json = ?' : '';
     if (gallerySer !== undefined) updateParams.push(gallerySer);
+    const websiteClause = showOnWebsite !== undefined ? ', show_on_website = ?' : '';
+    if (showOnWebsite !== undefined) updateParams.push(parseBoolFlag(showOnWebsite) === false ? 0 : 1);
     if (pubAt) updateParams.push(pubAt);
     updateParams.push(id);
 
     const unpublishReset =
       wasPublished && !nowPublished ? ', followers_notified_at = NULL' : '';
     await executeQuery(
-      `UPDATE news SET title = ?, content = ?, excerpt = ?, category = ?, custom_category = ?, image_url = ?, youtube_url = ?, source_name = ?, source_url = ?, pdf_url = ?, is_published = ?, reactions_open = ?${linkedClause}${galleryClause}, ${publishedAtClause}, updated_at = NOW()${unpublishReset} WHERE id = ?`,
+      `UPDATE news SET title = ?, content = ?, excerpt = ?, category = ?, custom_category = ?, image_url = ?, youtube_url = ?, source_name = ?, source_url = ?, pdf_url = ?, is_published = ?, reactions_open = ?${linkedClause}${galleryClause}${websiteClause}, ${publishedAtClause}, updated_at = NOW()${unpublishReset} WHERE id = ?`,
       updateParams
     );
     const newPdfUrl = pdf_url ?? null;
@@ -9407,6 +9593,16 @@ app.put('/api/org/news/:id', authenticateToken, requireOrgPortal, async (req, re
       console.log(`[news] push uitgesteld (gepland) newsId=${id} at=${updated?.published_at}`);
     }
     invalidatePublicNewsCaches(id);
+    if (wasPublished && !nowPublished) {
+      await websiteSync.recordDeletion('news', id);
+    } else if (nowPublished) {
+      websiteSync.notifyWebsite({
+        type: 'news',
+        id,
+        action: wasPublished ? 'updated' : 'created',
+        organization_id: orgId,
+      });
+    }
     res.json({ article: updated, scheduled: scheduledForLater });
   } catch (error) {
     console.error('PUT /api/org/news/:id error:', error);
@@ -9436,6 +9632,7 @@ app.delete('/api/org/news/:id', authenticateToken, requireOrgPortal, async (req,
     const del = await executeQuery('DELETE FROM news WHERE id = ? AND organization_id = ?', [id, orgId]);
     const n = del.rowCount ?? del.rows?.length ?? 0;
     if (!n) return res.status(404).json({ error: 'Artikel niet gevonden' });
+    await websiteSync.recordDeletion('news', id);
     await executeQuery('DELETE FROM bookmarks WHERE news_id = ?', [id]).catch(() => {});
     await executeQuery('DELETE FROM news_reactions WHERE news_id = ?', [id]).catch(() => {});
     await executeQuery('DELETE FROM news_user_opens WHERE news_id = ?', [id]).catch(() => {});
@@ -9805,6 +10002,12 @@ app.post('/api/org/events', authenticateToken, requireOrgPortal, async (req, res
       'SELECT id, title, event_date, organization_id, price, presale_price, ticket_url, ticket_label, more_info_url, more_info_label, created_at FROM events WHERE id = ?',
       [id]
     );
+    websiteSync.notifyWebsite({
+      type: 'event',
+      id: row.rows[0]?.id,
+      action: 'created',
+      organization_id: orgId,
+    });
     res.status(201).json({ event: normalizePublicEventRow(row.rows[0]) });
   } catch (error) {
     console.error('POST /api/org/events error:', error);
@@ -10011,6 +10214,7 @@ app.put('/api/org/events/:id', authenticateToken, requireOrgPortal, async (req, 
       'SELECT id, title, event_date, status, price, presale_price, ticket_url, ticket_label, more_info_url, more_info_label, updated_at FROM events WHERE id = ?',
       [id]
     );
+    websiteSync.notifyWebsite({ type: 'event', id, action: 'updated', organization_id: orgId });
     res.json({ event: normalizePublicEventRow(row.rows[0]) });
   } catch (error) {
     console.error('PUT /api/org/events/:id error:', error);
@@ -10028,6 +10232,7 @@ app.delete('/api/org/events/:id', authenticateToken, requireOrgPortal, async (re
     const del = await executeQuery('DELETE FROM events WHERE id = ? AND organization_id = ?', [id, orgId]);
     const n = del.rowCount ?? del.rows?.length ?? 0;
     if (!n) return res.status(404).json({ error: 'Evenement niet gevonden' });
+    await websiteSync.recordDeletion('event', id);
     if (oldPdfUrl) {
       cleanupHostedPdfIfUnreferenced(oldPdfUrl).catch(() => {});
     }
@@ -10996,7 +11201,7 @@ app.get('/api/organizations/:id', async (req, res) => {
         phone, whatsapp, address,
         facebook, instagram, twitter, linkedin,
         brand_color, logo_url, is_approved,
-        created_at, updated_at
+        created_at, updated_at, show_on_website
        FROM organizations
        WHERE id = ? AND is_approved = true`,
         [orgId]
@@ -11017,7 +11222,7 @@ app.get('/api/organizations/:id', async (req, res) => {
         }
       }
 
-      return { organization };
+      return { organization: withOrganizationWebsiteFields(organization) };
     },
   });
 });
@@ -11162,6 +11367,55 @@ app.get('/api/public/stats', async (req, res) => {
   }
 });
 
+// Verwijderde of gedepubliceerde items voor incrementele sync van holwert.frl
+app.get('/api/deleted', async (req, res) => {
+  try {
+    const since = parseUpdatedSince(req.query.since || req.query.updated_since);
+    const deleted = await websiteSync.listDeletions(since);
+    res.set('Cache-Control', 'public, max-age=30');
+    res.json({ deleted, timezone: 'Europe/Amsterdam' });
+  } catch (error) {
+    console.error('GET /api/deleted error:', error);
+    res.status(500).json({ error: 'Verwijderde items niet beschikbaar', deleted: [] });
+  }
+});
+
+app.get('/api/docs', (req, res) => {
+  res.set('Cache-Control', 'public, max-age=300');
+  res.json({
+    apiVersion: 'holwert-frl-sync-1',
+    timezone: 'Europe/Amsterdam',
+    note: 'Bestaande datumvelden blijven zonder zone, zoals de app ze leest. De velden *_iso zijn ISO 8601 met de Amsterdamse offset.',
+    images: 'Afbeeldingen en logo\'s blijven op https://holwert.appenvloed.com staan.',
+    endpoints: {
+      'GET /api/news': {
+        params: ['page', 'limit', 'organization_id (één id of komma-lijst, bv. 4,57)', 'updated_since (ISO 8601)', 'show_on_website=1|0', 'category', 'search'],
+        extra_fields: ['slug', 'url', 'gallery', 'status', 'show_on_website', 'published_at_iso', 'created_at_iso', 'updated_at_iso'],
+      },
+      'GET /api/events': {
+        params: ['page', 'limit', 'organization_id', 'updated_since', 'from=YYYY-MM-DD', 'to=YYYY-MM-DD', 'include_past=true', 'upcoming=false'],
+        extra_fields: ['slug', 'url', 'status', 'event_date_iso', 'event_end_date_iso', 'updated_at_iso'],
+      },
+      'GET /api/organizations': {
+        params: ['page', 'limit', 'is_ondernemer=1|0', 'type=vereniging|stichting|kerk|voorziening|overig', 'updated_since', 'show_on_website=1|0', 'category', 'search'],
+        extra_fields: ['slug', 'type', 'status', 'show_on_website', 'updated_at', 'street', 'postcode', 'city', 'latitude', 'longitude', 'created_at_iso', 'updated_at_iso'],
+      },
+      'GET /api/deleted': {
+        params: ['since (ISO 8601)'],
+        fields: ['type (news|event|organization)', 'id', 'status=deleted', 'deleted_at'],
+      },
+      'GET /api/health': { fields: ['status', 'apiVersion', 'timezone'] },
+    },
+    webhook: {
+      method: 'POST',
+      url: 'WORDPRESS_WEBHOOK_URL of https://holwert.frl/wp-json/dorpsapp/v1/webhook',
+      header: 'X-Dorpsapp-Signature: sha256=<hmac van de ruwe body met WORDPRESS_WEBHOOK_SECRET>',
+      body: { type: 'news|event|organization', id: 'number', action: 'created|updated|deleted', updated_at: 'ISO 8601' },
+      note: 'De webhook gaat alleen uit als WORDPRESS_WEBHOOK_SECRET in Vercel staat. Zonder geheim blijft de uurlijkse sync werken.',
+    },
+  });
+});
+
 // ===== PUBLIC ORGANIZATIONS ENDPOINT =====
 app.get('/api/organizations', async (req, res) => {
   const { page = 1, limit = 20, category, search, minimal = false } = req.query;
@@ -11169,9 +11423,14 @@ app.get('/api/organizations', async (req, res) => {
   const limitValue = Math.min(Math.max(parseInt(limit, 10) || 20, 1), 200);
   const offset = (pageValue - 1) * limitValue;
   const minimalMode = minimal === 'true';
+  const isOndernemer = parseBoolFlag(req.query.is_ondernemer);
+  const updatedSince = parseUpdatedSince(req.query.updated_since || req.query.updated_after);
+  const showOnWebsite = parseBoolFlag(req.query.show_on_website);
+  const orgType = req.query.type ? String(req.query.type).trim().toLowerCase() : '';
 
   const liveOrgs = async () => {
     await ensureOrgColumns();
+    await websiteSync.ensureTables().catch((e) => console.warn('[websiteSync]', e.message));
     const fields = minimalMode ? `
       id,
       name,
@@ -11180,6 +11439,8 @@ app.get('/api/organizations', async (req, res) => {
       brand_color,
       category,
       is_ondernemer,
+      show_on_website,
+      updated_at,
       CASE WHEN logo_url IS NOT NULL AND logo_url <> '' THEN true ELSE false END as has_logo
     ` : `
         id,
@@ -11199,7 +11460,9 @@ app.get('/api/organizations', async (req, res) => {
         brand_color,
         category,
         is_ondernemer,
-        created_at
+        show_on_website,
+        created_at,
+        updated_at
     `;
 
     let query = `
@@ -11222,6 +11485,41 @@ app.get('/api/organizations', async (req, res) => {
       query += ` AND (name ILIKE $${paramCount} OR description ILIKE $${paramCount})`;
     }
 
+    if (isOndernemer === true) {
+      query += ` AND (is_ondernemer = true OR is_ondernemer = 1)`;
+    } else if (isOndernemer === false) {
+      query += ` AND (is_ondernemer = false OR is_ondernemer = 0 OR is_ondernemer IS NULL)`;
+    }
+
+    if (updatedSince) {
+      paramCount++;
+      params.push(mysqlAmsterdam(updatedSince));
+      query += ` AND updated_at >= $${paramCount}`;
+    }
+
+    if (showOnWebsite === true) {
+      query += ` AND (show_on_website = 1 OR show_on_website IS NULL)`;
+    } else if (showOnWebsite === false) {
+      query += ` AND show_on_website = 0`;
+    }
+
+    if (orgType) {
+      const typeCategories = {
+        vereniging: ['vereniging'],
+        stichting: ['stichting'],
+        kerk: ['kerk'],
+        voorziening: ['gemeente', 'zorg', 'onderwijs', 'dorpsbelang', 'welzijn'],
+        overig: ['overig', 'ondernemer', 'horeca', 'sport', 'cultuur', 'activiteiten'],
+      }[orgType];
+      if (typeCategories) {
+        query += ` AND LOWER(TRIM(category)) IN (${typeCategories.map(() => {
+          paramCount++;
+          return `$${paramCount}`;
+        }).join(',')})`;
+        params.push(...typeCategories);
+      }
+    }
+
     paramCount++;
     query += ` ORDER BY name ASC LIMIT $${paramCount}`;
     params.push(limitValue);
@@ -11235,13 +11533,13 @@ app.get('/api/organizations', async (req, res) => {
 
     if (minimalMode) {
       rows = rows.map((o) =>
-        sanitizeListOrganization({
+        withOrganizationWebsiteFields(sanitizeListOrganization({
           ...o,
           description: typeof o.description === 'string' ? o.description.slice(0, 200) : o.description,
-        }),
+        })),
       );
     } else {
-      rows = rows.map((o) => sanitizeListOrganization(o));
+      rows = rows.map((o) => withOrganizationWebsiteFields(sanitizeListOrganization(o)));
     }
 
     let total = rows.length;
@@ -11255,6 +11553,35 @@ app.get('/api/organizations', async (req, res) => {
       if (search) {
         countParams.push(`%${search}%`);
         countQuery += ` AND (name ILIKE $${countParams.length} OR description ILIKE $${countParams.length})`;
+      }
+      if (isOndernemer === true) {
+        countQuery += ` AND (is_ondernemer = true OR is_ondernemer = 1)`;
+      } else if (isOndernemer === false) {
+        countQuery += ` AND (is_ondernemer = false OR is_ondernemer = 0 OR is_ondernemer IS NULL)`;
+      }
+      if (updatedSince) {
+        countParams.push(mysqlAmsterdam(updatedSince));
+        countQuery += ` AND updated_at >= $${countParams.length}`;
+      }
+      if (showOnWebsite === true) {
+        countQuery += ` AND (show_on_website = 1 OR show_on_website IS NULL)`;
+      } else if (showOnWebsite === false) {
+        countQuery += ` AND show_on_website = 0`;
+      }
+      if (orgType) {
+        const typeCategories = {
+          vereniging: ['vereniging'],
+          stichting: ['stichting'],
+          kerk: ['kerk'],
+          voorziening: ['gemeente', 'zorg', 'onderwijs', 'dorpsbelang', 'welzijn'],
+          overig: ['overig', 'ondernemer', 'horeca', 'sport', 'cultuur', 'activiteiten'],
+        }[orgType];
+        if (typeCategories) {
+          countQuery += ` AND LOWER(TRIM(category)) IN (${typeCategories.map((cat) => {
+            countParams.push(cat);
+            return `$${countParams.length}`;
+          }).join(',')})`;
+        }
       }
       const countResult = await executeQuery(countQuery, countParams);
       total = parseInt(countResult.rows[0].total);
@@ -11271,7 +11598,7 @@ app.get('/api/organizations', async (req, res) => {
     };
   };
 
-  const isDefaultSnapshot = pageValue === 1 && !category && !search;
+  const isDefaultSnapshot = pageValue === 1 && !category && !search && isOndernemer == null && !updatedSince && showOnWebsite == null && !orgType;
 
   if (isDefaultSnapshot) {
     await publicFallback.sendPublicOrFallback(res, {

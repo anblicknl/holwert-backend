@@ -2061,6 +2061,11 @@
                                 disabled: isPreview,
                                 hint: 'Met een toekomstige publicatiedatum blijft het bericht verborgen tot die tijd.',
                             })}
+                            ${checkboxFieldHtml('newsShowOnWebsite', 'Tonen op holwert.frl', {
+                                checked: article?.show_on_website !== false && article?.show_on_website !== 0,
+                                disabled: isPreview,
+                                hint: 'Uit = het bericht blijft in de app, maar de website slaat het over.',
+                            })}
                             ${!isPreview ? checkboxFieldHtml('newsShareFacebook', 'Na opslaan delen op Facebook', {
                                 hint: 'Opent Facebook met linkpreview van dit bericht. Titel en begin van de inhoud staan op je klembord om te plakken.',
                             }) : ''}
@@ -2132,6 +2137,7 @@
                         category,
                         custom_category,
                         is_published: document.getElementById('newsPublished').checked,
+                        show_on_website: document.getElementById('newsShowOnWebsite')?.checked !== false,
                         reactions_open: document.getElementById('newsReactionsOpen')?.checked === true,
                         image_url: imageUrl || null,
                         youtube_url:  (document.getElementById('newsYoutubeUrl')?.value  || '').trim() || null,
@@ -2692,6 +2698,10 @@
                             checked: org.show_email !== false,
                             hint: 'Als je dit uitschakelt, sla je het e-mailadres intern op maar is het niet zichtbaar voor bezoekers.',
                         })}
+                        ${checkboxFieldHtml('profile_show_on_website', 'Tonen op holwert.frl', {
+                            checked: org.show_on_website !== false && org.show_on_website !== 0,
+                            hint: 'Uit = de organisatie blijft in de app, maar de website slaat haar over.',
+                        })}
                     </div>
                     <div class="form-row">
                         <div class="form-group">
@@ -2981,6 +2991,7 @@
             website: norm('profile_website'),
             email: norm('profile_email'),
             show_email: document.getElementById('profile_show_email')?.checked !== false,
+            show_on_website: document.getElementById('profile_show_on_website')?.checked !== false,
             phone: norm('profile_phone'),
             whatsapp: norm('profile_whatsapp'),
             address: norm('profile_address'),

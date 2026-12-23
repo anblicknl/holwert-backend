@@ -4225,6 +4225,7 @@ class HolwertAdmin {
                                     ${orgCategorySelectHtml('editOrgCategory', org.category)}
                                 </div>
                                 ${this.checkboxFieldHtml('editOrgOndernemer', 'Dit is een ondernemer (zichtbaar bij Ondernemers in de app)', { checked: !!org.is_ondernemer })}
+                                ${this.checkboxFieldHtml('editOrgShowOnWebsite', 'Tonen op holwert.frl', { checked: org.show_on_website !== false && org.show_on_website !== 0 })}
                                 <div class="form-group">
                                     <label for="editOrgDescription">Beschrijving</label>
                                     <textarea id="editOrgDescription" rows="3">${escTA(org.description)}</textarea>
@@ -4456,7 +4457,8 @@ class HolwertAdmin {
                     privacy_statement: document.getElementById('editOrgPrivacy').value.trim() || undefined,
                     rss_feed_url: document.getElementById('editOrgRssFeedUrl')?.value.trim() || null,
                     is_approved: document.getElementById('editOrgApproved').checked,
-                    is_ondernemer: document.getElementById('editOrgOndernemer')?.checked === true
+                    is_ondernemer: document.getElementById('editOrgOndernemer')?.checked === true,
+                    show_on_website: document.getElementById('editOrgShowOnWebsite')?.checked !== false
                 };
                 const res = await fetch(`${this.apiBaseUrl}/admin/organizations/${id}`, {
                     method: 'PUT',
@@ -5513,6 +5515,10 @@ class HolwertAdmin {
                                     checked: article?.is_published !== false,
                                     hint: 'Aan + toekomstige publicatiedatum = automatisch live vanaf dat moment. Uit = concept.',
                                 })}
+                                ${this.checkboxFieldHtml('newsShowOnWebsite', 'Tonen op holwert.frl', {
+                                    checked: article?.show_on_website !== false && article?.show_on_website !== 0,
+                                    hint: 'Uit = het bericht blijft in de app, maar de website slaat het over.',
+                                })}
                                 ${this.checkboxFieldHtml('newsShareFacebook', 'Na opslaan delen op Facebook', {
                                     hint: 'Linkpreview opent automatisch. Titel en begin van de inhoud staan op je klembord om te plakken.',
                                 })}
@@ -5953,6 +5959,7 @@ class HolwertAdmin {
                 custom_category,
                 organization_id,
                 is_published: field('newsPublished')?.checked === true,
+                show_on_website: field('newsShowOnWebsite')?.checked !== false,
                 reactions_open: field('newsReactionsOpen')?.checked === true
             };
             if (published_at !== undefined) {
