@@ -11376,7 +11376,12 @@ app.get('/api/deleted', async (req, res) => {
     res.json({ deleted, timezone: 'Europe/Amsterdam' });
   } catch (error) {
     console.error('GET /api/deleted error:', error);
-    res.status(500).json({ error: 'Verwijderde items niet beschikbaar', deleted: [] });
+    const missingTable = /public_content_deletions|niet toegestaan|doesn't exist|1146/i.test(String(error.message || ''));
+    res.status(missingTable ? 503 : 500).json({
+      error: 'Verwijderde items niet beschikbaar',
+      reason: missingTable ? 'deletions_table_unavailable' : 'query_failed',
+      deleted: [],
+    });
   }
 });
 
