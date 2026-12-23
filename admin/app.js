@@ -6866,6 +6866,41 @@ class HolwertAdmin {
     }
 
     // ---- Afvalkalender (Content) ----
+    afvalDateToNl(value) {
+        const s = String(value || '').trim();
+        const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (iso) return `${iso[3]}-${iso[2]}-${iso[1]}`;
+        const nl = s.match(/^(\d{1,2})-(\d{1,2})-(\d{4})/);
+        if (nl) return `${nl[1].padStart(2, '0')}-${nl[2].padStart(2, '0')}-${nl[3]}`;
+        return s;
+    }
+
+    afvalDateToIso(value) {
+        const s = String(value || '').trim();
+        const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+        const nl = s.match(/^(\d{1,2})-(\d{1,2})-(\d{4})$/);
+        if (!nl) return '';
+        return `${nl[3]}-${nl[2].padStart(2, '0')}-${nl[1].padStart(2, '0')}`;
+    }
+
+    afvalExtraLineToNl(entry) {
+        let date = '';
+        let label = '';
+        if (entry && typeof entry === 'object') {
+            date = String(entry.date || '');
+            label = String(entry.label || '').toLowerCase();
+        } else {
+            const raw = String(entry || '').trim();
+            const match = raw.match(/^(\S+)(?:\s+(groen|groene|grijs|grijze|extra))?$/i);
+            date = match ? match[1] : raw;
+            label = match && match[2] ? match[2].toLowerCase() : '';
+        }
+        const nl = this.afvalDateToNl(date);
+        if (!nl) return '';
+        return label && label !== 'extra' ? `${nl} ${label === 'groene' ? 'groen' : label === 'grijze' ? 'grijs' : label}` : nl;
+    }
+
     async loadAfvalkalender() {
         const msgEl = document.getElementById('afvalkalenderMessage');
         if (msgEl) msgEl.textContent = '';
@@ -6889,21 +6924,14 @@ class HolwertAdmin {
             typeEl.value = op.type || 'recurring';
             if (weekdayOp) weekdayOp.value = op.weekday ?? 2;
             if (intervalOp) intervalOp.value = op.interval_weeks ?? 6;
-            if (firstDateOp) firstDateOp.value = op.first_date || '';
-            if (datesListOp) datesListOp.value = (op.dates || []).join('\n');
+            if (firstDateOp) firstDateOp.value = this.afvalDateToNl(op.first_date || '');
+            if (datesListOp) datesListOp.value = (op.dates || []).map((d) => this.afvalDateToNl(d)).filter(Boolean).join('\n');
             if (weekdayCont) weekdayCont.value = cont.weekday ?? 5;
             if (extraCont) {
-                extraCont.value = (cont.extra_dates || []).map((entry) => {
-                    if (entry && typeof entry === 'object') {
-                        const date = String(entry.date || '').slice(0, 10);
-                        const label = String(entry.label || '').toLowerCase();
-                        return date && label && label !== 'extra' ? `${date} ${label}` : date;
-                    }
-                    return String(entry || '');
-                }).filter(Boolean).join('\n');
+                extraCont.value = (cont.extra_dates || []).map((entry) => this.afvalExtraLineToNl(entry)).filter(Boolean).join('\n');
             }
             const skipCont = document.getElementById('afvalContainersSkip');
-            if (skipCont) skipCont.value = (cont.skip_dates || []).map((entry) => String(entry || '').slice(0, 10)).filter(Boolean).join('\n');
+            if (skipCont) skipCont.value = (cont.skip_dates || []).map((entry) => this.afvalDateToNl(entry)).filter(Boolean).join('\n');
             const greenInEl = document.getElementById('afvalContainersGreenIn');
             if (greenInEl) {
                 const evenLabel = cont.even_label === 'grijs' ? 'grijs' : 'groen';
@@ -7832,16 +7860,25 @@ class HolwertAdmin {
         const oudPapier = type === 'dates'
             ? {
                 type: 'dates',
-                dates: document.getElementById('afvalOudPapierDatesList').value.split('\n').map(s => s.trim()).filter(Boolean)
+                dates: document.getElementById('afvalOudPapierDatesList').value.split('\n').map(s => this.afvalDateToIso(s.trim())).filter(Boolean)
             }
             : {
                 type: 'recurring',
                 weekday: parseInt(document.getElementById('afvalOudPapierWeekday').value, 10) || 2,
                 interval_weeks: parseInt(document.getElementById('afvalOudPapierInterval').value, 10) || 6,
-                first_date: document.getElementById('afvalOudPapierFirstDate').value.trim() || new Date().toISOString().slice(0, 10)
+                first_date: this.afvalDateToIso(document.getElementById('afvalOudPapierFirstDate').value.trim()) || new Date().toISOString().slice(0, 10)
             };
-        const extraText = document.getElementById('afvalContainersExtra').value.split('\n').map(s => s.trim()).filter(Boolean);
-        const skipText = (document.getElementById('afvalContainersSkip')?.value || '').split('\n').map(s => s.trim()).filter(Boolean);
+        const extraText = document.getElementById('afvalContainersExtra').value.split('\n').map((line) => {
+            const raw = line.trim();
+            if (!raw) return '';
+            const match = raw.match(/^(\S+)(?:\s+(groen|groene|grijs|grijze|extra))?$/i);
+            if (!match) return '';
+            const iso = this.afvalDateToIso(match[1]);
+            if (!iso) return '';
+            const label = match[2] ? match[2].toLowerCase() : '';
+            return label && label !== 'extra' ? `${iso} ${label === 'groene' ? 'groen' : label === 'grijze' ? 'grijs' : label}` : iso;
+        }).filter(Boolean);
+        const skipText = (document.getElementById('afvalContainersSkip')?.value || '').split('\n').map(s => this.afvalDateToIso(s.trim())).filter(Boolean);
         const greenInEl = document.getElementById('afvalContainersGreenIn');
         const greenIn = greenInEl && greenInEl.value === 'odd' ? 'odd' : 'even';
         const even_label = greenIn === 'odd' ? 'grijs' : 'groen';

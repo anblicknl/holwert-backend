@@ -572,13 +572,13 @@
                                 <input type="number" id="afvalOudPapierInterval" min="1" value="6" placeholder="6">
                             </div>
                             <div class="form-group">
-                                <label>Eerste ophaaldatum (YYYY-MM-DD)</label>
-                                <input type="text" id="afvalOudPapierFirstDate" placeholder="2025-02-04">
+                                <label>Eerste ophaaldatum (DD-MM-JJJJ)</label>
+                                <input type="text" id="afvalOudPapierFirstDate" placeholder="04-02-2025">
                             </div>
                         </div>
                         <div id="afvalOudPapierDates" class="form-group" style="display:none;">
-                            <label>Datums (één per regel, YYYY-MM-DD)</label>
-                            <textarea id="afvalOudPapierDatesList" rows="6" placeholder="2025-02-04"></textarea>
+                            <label>Datums (één per regel, DD-MM-JJJJ)</label>
+                            <textarea id="afvalOudPapierDatesList" rows="6" placeholder="04-02-2025"></textarea>
                         </div>
                     </div>
                     <div class="form-card">
@@ -588,14 +588,14 @@
                             <input type="number" id="afvalContainersWeekday" min="0" max="6" value="5" placeholder="5">
                         </div>
                         <div class="form-group">
-                            <label>Overslaan (één datum per regel, YYYY-MM-DD)</label>
-                            <textarea id="afvalContainersSkip" rows="3" placeholder="2026-12-25"></textarea>
+                            <label>Overslaan (één datum per regel, DD-MM-JJJJ)</label>
+                            <textarea id="afvalContainersSkip" rows="3" placeholder="25-12-2026"></textarea>
                             <span class="form-hint">Gewone ophaaldagen die vervallen, bijvoorbeeld een feestdag. De app en de herinnering slaan die dag over.</span>
                         </div>
                         <div class="form-group">
                             <label>Extra ophaaldagen (één per regel)</label>
-                            <textarea id="afvalContainersExtra" rows="3" placeholder="2027-01-02 grijs"></textarea>
-                            <span class="form-hint">Alleen de datum, of datum plus groen of grijs. Voorbeeld: 2026-12-25 en 2027-01-01 overslaan, en 2027-01-02 grijs als extra dag.</span>
+                            <textarea id="afvalContainersExtra" rows="3" placeholder="02-01-2027 grijs"></textarea>
+                            <span class="form-hint">Alleen de datum, of datum plus groen of grijs. Voorbeeld: 25-12-2026 en 01-01-2027 overslaan, en 02-01-2027 grijs als extra dag.</span>
                         </div>
                         <div class="form-group">
                             <label>Groene container in</label>
@@ -758,7 +758,7 @@
     </script>
     <!-- Cache-busting query parameter zodat nieuwe app.js altijd wordt opgehaald -->
     <script src="profile-blocks-ui.js?v=20261218-holidays"></script>
-    <script src="app.js?v=20261223-afval-uitzonderingen"></script>
+    <script src="app.js?v=20261223-afval-nl-datum"></script>
     <script src="polls.js?v=20261204-polls-cards"></script>
 </body>
 </html>

@@ -10198,8 +10198,28 @@ function getWeekNumber(d) {
 }
 
 function normalizeAfvalDateOnly(value) {
-  const s = String(value || '').trim().slice(0, 10);
-  return /^\d{4}-\d{2}-\d{2}$/.test(s) && parseDateOnlyLocal(s) ? s : '';
+  const s = String(value || '').trim();
+  let year;
+  let month;
+  let day;
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const nl = s.match(/^(\d{1,2})-(\d{1,2})-(\d{4})/);
+  if (iso) {
+    year = iso[1];
+    month = iso[2];
+    day = iso[3];
+  } else if (nl) {
+    day = nl[1].padStart(2, '0');
+    month = nl[2].padStart(2, '0');
+    year = nl[3];
+  } else {
+    return '';
+  }
+  const normalized = `${year}-${month}-${day}`;
+  const parsed = parseDateOnlyLocal(normalized);
+  if (!parsed) return '';
+  if (parsed.getFullYear() !== Number(year) || parsed.getMonth() + 1 !== Number(month) || parsed.getDate() !== Number(day)) return '';
+  return normalized;
 }
 
 function normalizeContainerLabel(value) {
@@ -10210,7 +10230,7 @@ function normalizeContainerLabel(value) {
   return '';
 }
 
-/** Extra dag: "YYYY-MM-DD", "YYYY-MM-DD grijs" of { date, label }. */
+/** Extra dag: "DD-MM-YYYY", "DD-MM-YYYY grijs", ISO-datum of { date, label }. */
 function parseExtraContainerDate(entry) {
   if (entry && typeof entry === 'object') {
     const date = normalizeAfvalDateOnly(entry.date);
@@ -10218,9 +10238,11 @@ function parseExtraContainerDate(entry) {
     return { date, label: normalizeContainerLabel(entry.label) || 'extra' };
   }
   const raw = String(entry || '').trim();
-  const match = raw.match(/^(\d{4}-\d{2}-\d{2})(?:\s+(groen|groene|grijs|grijze|extra))?$/i);
+  const match = raw.match(/^(\d{1,2}-\d{1,2}-\d{4}|\d{4}-\d{2}-\d{2})(?:\s+(groen|groene|grijs|grijze|extra))?$/i);
   if (!match) return null;
-  return { date: match[1], label: normalizeContainerLabel(match[2]) || 'extra' };
+  const date = normalizeAfvalDateOnly(match[1]);
+  if (!date) return null;
+  return { date, label: normalizeContainerLabel(match[2]) || 'extra' };
 }
 
 function normalizeSkipDates(list) {
@@ -10847,8 +10869,8 @@ app.put('/api/admin/afvalkalender', authenticateToken, requireAdmin, async (req,
       : normalizeExtraDates(existingContainers.extra_dates).map((item) => formatExtraContainerLine(item));
     const config = {
       oudPapier: oudPapier && (oudPapier.type === 'dates'
-        ? { type: 'dates', dates: Array.isArray(oudPapier.dates) ? oudPapier.dates : [] }
-        : { type: 'recurring', weekday: oudPapier.weekday ?? 2, interval_weeks: oudPapier.interval_weeks ?? 6, first_date: oudPapier.first_date || new Date().toISOString().slice(0, 10) }),
+        ? { type: 'dates', dates: (Array.isArray(oudPapier.dates) ? oudPapier.dates : []).map((d) => normalizeAfvalDateOnly(d)).filter(Boolean) }
+        : { type: 'recurring', weekday: oudPapier.weekday ?? 2, interval_weeks: oudPapier.interval_weeks ?? 6, first_date: normalizeAfvalDateOnly(oudPapier.first_date) || new Date().toISOString().slice(0, 10) }),
       containers: containers
         ? {
             weekday: containers.weekday ?? 5,
