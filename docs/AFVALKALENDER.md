@@ -41,7 +41,10 @@ De app toont op **Praktisch** en in **Weer-tips** de afvalkalender. De datums ko
 ### Containers
 
 - `weekday`: standaard **5** (vrijdag). Elke vrijdag wordt berekend; om de week groen, om de week grijs (op basis van weeknummer).
-- `extra_dates`: optionele extra ophaaldagen (bijv. zomer), array van YYYY-MM-DD. Deze krijgen het label “extra” in de app.
+- `skip_dates`: gewone ophaaldagen die vervallen, array van YYYY-MM-DD. Die dagen verdwijnen uit Praktisch en uit de herinnering.
+- `extra_dates`: extra ophaaldagen. Een regel is `YYYY-MM-DD` (label extra) of `YYYY-MM-DD groen` / `YYYY-MM-DD grijs`. Een extra dag op dezelfde datum vervangt de gewone ronde.
+
+Feestdagen 2026/2027: `skip_dates` `2026-12-25` en `2027-01-01`, extra dag `2027-01-02 grijs`. De eerstvolgende groene ronde blijft dan vrijdag 8 januari.
 
 ## Voorbeeld (curl)
 

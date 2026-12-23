@@ -6892,7 +6892,18 @@ class HolwertAdmin {
             if (firstDateOp) firstDateOp.value = op.first_date || '';
             if (datesListOp) datesListOp.value = (op.dates || []).join('\n');
             if (weekdayCont) weekdayCont.value = cont.weekday ?? 5;
-            if (extraCont) extraCont.value = (cont.extra_dates || []).join('\n');
+            if (extraCont) {
+                extraCont.value = (cont.extra_dates || []).map((entry) => {
+                    if (entry && typeof entry === 'object') {
+                        const date = String(entry.date || '').slice(0, 10);
+                        const label = String(entry.label || '').toLowerCase();
+                        return date && label && label !== 'extra' ? `${date} ${label}` : date;
+                    }
+                    return String(entry || '');
+                }).filter(Boolean).join('\n');
+            }
+            const skipCont = document.getElementById('afvalContainersSkip');
+            if (skipCont) skipCont.value = (cont.skip_dates || []).map((entry) => String(entry || '').slice(0, 10)).filter(Boolean).join('\n');
             const greenInEl = document.getElementById('afvalContainersGreenIn');
             if (greenInEl) {
                 const evenLabel = cont.even_label === 'grijs' ? 'grijs' : 'groen';
@@ -7830,6 +7841,7 @@ class HolwertAdmin {
                 first_date: document.getElementById('afvalOudPapierFirstDate').value.trim() || new Date().toISOString().slice(0, 10)
             };
         const extraText = document.getElementById('afvalContainersExtra').value.split('\n').map(s => s.trim()).filter(Boolean);
+        const skipText = (document.getElementById('afvalContainersSkip')?.value || '').split('\n').map(s => s.trim()).filter(Boolean);
         const greenInEl = document.getElementById('afvalContainersGreenIn');
         const greenIn = greenInEl && greenInEl.value === 'odd' ? 'odd' : 'even';
         const even_label = greenIn === 'odd' ? 'grijs' : 'groen';
@@ -7837,6 +7849,7 @@ class HolwertAdmin {
         const containers = {
             weekday: parseInt(document.getElementById('afvalContainersWeekday').value, 10) || 5,
             extra_dates: extraText,
+            skip_dates: skipText,
             even_label,
             odd_label
         };

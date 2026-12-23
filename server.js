@@ -10094,7 +10094,7 @@ function getDefaultAfvalkalenderConfig() {
   return {
     oudPapier: { type: 'recurring', weekday: 2, interval_weeks: 6, first_date: firstTuesday.toISOString().slice(0, 10) },
     // containers: standaard vrijdag, groen in even weken, grijs in oneven weken
-    containers: { weekday: 5, extra_dates: [], even_label: 'groen', odd_label: 'grijs' },
+    containers: { weekday: 5, extra_dates: [], skip_dates: [], even_label: 'groen', odd_label: 'grijs' },
   };
 }
 
@@ -10197,39 +10197,96 @@ function getWeekNumber(d) {
   return Math.ceil(((d - onejan) / 86400000 + onejan.getDay() + 1) / 7);
 }
 
+function normalizeAfvalDateOnly(value) {
+  const s = String(value || '').trim().slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) && parseDateOnlyLocal(s) ? s : '';
+}
+
+function normalizeContainerLabel(value) {
+  const key = String(value || '').toLowerCase().trim();
+  if (key === 'groen' || key === 'groene') return 'groen';
+  if (key === 'grijs' || key === 'grijze') return 'grijs';
+  if (key === 'extra') return 'extra';
+  return '';
+}
+
+/** Extra dag: "YYYY-MM-DD", "YYYY-MM-DD grijs" of { date, label }. */
+function parseExtraContainerDate(entry) {
+  if (entry && typeof entry === 'object') {
+    const date = normalizeAfvalDateOnly(entry.date);
+    if (!date) return null;
+    return { date, label: normalizeContainerLabel(entry.label) || 'extra' };
+  }
+  const raw = String(entry || '').trim();
+  const match = raw.match(/^(\d{4}-\d{2}-\d{2})(?:\s+(groen|groene|grijs|grijze|extra))?$/i);
+  if (!match) return null;
+  return { date: match[1], label: normalizeContainerLabel(match[2]) || 'extra' };
+}
+
+function normalizeSkipDates(list) {
+  const seen = new Set();
+  const out = [];
+  for (const entry of Array.isArray(list) ? list : []) {
+    const date = normalizeAfvalDateOnly(entry && entry.date ? entry.date : entry);
+    if (!date || seen.has(date)) continue;
+    seen.add(date);
+    out.push(date);
+  }
+  return out;
+}
+
+function normalizeExtraDates(list) {
+  const byDate = new Map();
+  for (const entry of Array.isArray(list) ? list : []) {
+    const parsed = parseExtraContainerDate(entry);
+    if (parsed) byDate.set(parsed.date, parsed);
+  }
+  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+function formatExtraContainerLine(entry) {
+  const parsed = parseExtraContainerDate(entry);
+  if (!parsed) return '';
+  return parsed.label && parsed.label !== 'extra' ? `${parsed.date} ${parsed.label}` : parsed.date;
+}
+
 function computeNextContainerDates(config, count = 8) {
   const today = amsterdamTodayDate();
   if (!today) return [];
   const weekday = (config && config.containers && config.containers.weekday) ?? 5;
-  const extra = (config && config.containers && config.containers.extra_dates) || [];
+  const extra = normalizeExtraDates(config && config.containers && config.containers.extra_dates);
+  const skip = new Set(normalizeSkipDates(config && config.containers && config.containers.skip_dates));
   const evenLabel = (config && config.containers && config.containers.even_label) === 'grijs' ? 'grijs' : 'groen';
   const oddLabel = (config && config.containers && config.containers.odd_label) === 'groen'
     ? 'groen'
     : (evenLabel === 'groen' ? 'grijs' : 'groen');
-  const fridays = [];
+  const needed = count + skip.size + extra.length;
+  const regular = [];
   let d = new Date(today);
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 120 && regular.length < needed; i++) {
     if (d.getDay() === weekday) {
-      const weekNum = getWeekNumber(d);
-      const label = weekNum % 2 === 0 ? evenLabel : oddLabel;
       const s = toDateStr(d);
-      fridays.push({ date: s, dateStr: formatNlDateLong(s), label });
+      if (!skip.has(s)) {
+        const weekNum = getWeekNumber(d);
+        const label = weekNum % 2 === 0 ? evenLabel : oddLabel;
+        regular.push({ date: s, dateStr: formatNlDateLong(s), label });
+      }
     }
-    if (fridays.length >= count) break;
     d.setDate(d.getDate() + 1);
   }
-  const extraList = extra
-    .map((x) => String(x || '').slice(0, 10))
-    .filter((x) => !!parseDateOnlyLocal(x))
-    .map((x) => ({ date: x, dateStr: formatNlDateLong(x), label: 'extra' }));
-  const combined = [...fridays, ...extraList]
+  const byDate = new Map(regular.map((item) => [item.date, item]));
+  for (const item of extra) {
+    const dx = parseDateOnlyLocal(item.date);
+    if (!dx || dx < today) continue;
+    byDate.set(item.date, { date: item.date, dateStr: formatNlDateLong(item.date), label: item.label });
+  }
+  return [...byDate.values()]
     .filter((x) => {
       const dx = parseDateOnlyLocal(x.date);
       return dx && dx >= today;
     })
     .sort((a, b) => String(a.date).localeCompare(String(b.date)))
     .slice(0, count);
-  return combined;
 }
 
 function isTodayOudPapier(config) {
@@ -10776,6 +10833,18 @@ app.put('/api/admin/afvalkalender', authenticateToken, requireAdmin, async (req,
     // Bepaal mapping voor groen/grijs op basis van even/oneven weken; default: even = groen, oneven = grijs
     const evenLabel = containers && containers.even_label === 'grijs' ? 'grijs' : 'groen';
     const oddLabel = evenLabel === 'groen' ? 'grijs' : 'groen';
+    const existingRow = await executeQuery('SELECT config_json FROM afvalkalender_config WHERE id = 1 LIMIT 1').then((r) => r.rows && r.rows[0]);
+    let existing = existingRow && existingRow.config_json;
+    if (typeof existing === 'string') {
+      try { existing = JSON.parse(existing); } catch (e) { existing = null; }
+    }
+    const existingContainers = (existing && existing.containers) || {};
+    const skipDates = containers && containers.skip_dates !== undefined
+      ? normalizeSkipDates(containers.skip_dates)
+      : normalizeSkipDates(existingContainers.skip_dates);
+    const extraDates = containers && containers.extra_dates !== undefined
+      ? normalizeExtraDates(containers.extra_dates).map((item) => formatExtraContainerLine(item))
+      : normalizeExtraDates(existingContainers.extra_dates).map((item) => formatExtraContainerLine(item));
     const config = {
       oudPapier: oudPapier && (oudPapier.type === 'dates'
         ? { type: 'dates', dates: Array.isArray(oudPapier.dates) ? oudPapier.dates : [] }
@@ -10783,11 +10852,12 @@ app.put('/api/admin/afvalkalender', authenticateToken, requireAdmin, async (req,
       containers: containers
         ? {
             weekday: containers.weekday ?? 5,
-            extra_dates: Array.isArray(containers.extra_dates) ? containers.extra_dates : [],
+            extra_dates: extraDates,
+            skip_dates: skipDates,
             even_label: evenLabel,
             odd_label: oddLabel,
           }
-        : { weekday: 5, extra_dates: [], even_label: 'groen', odd_label: 'grijs' },
+        : { weekday: 5, extra_dates: [], skip_dates: [], even_label: 'groen', odd_label: 'grijs' },
     };
     const json = JSON.stringify(config);
     await executeQuery('INSERT INTO afvalkalender_config (id, config_json) VALUES (1, ?) ON DUPLICATE KEY UPDATE config_json = ?, updated_at = CURRENT_TIMESTAMP', [json, json]);
