@@ -2938,7 +2938,15 @@ const DEFAULT_PUSH_PREFERENCES = {
   practical: true,
   practical_oud_papier: true,
   practical_containers: true,
+  practical_reminder_hour: 18,
 };
+
+const PRACTICAL_REMINDER_HOURS = [17, 18, 19, 20, 21];
+
+function normalizePracticalReminderHour(value) {
+  const hour = parseInt(value, 10);
+  return PRACTICAL_REMINDER_HOURS.includes(hour) ? hour : 18;
+}
 
 function parseNotificationPreferences(raw) {
   if (!raw) return { ...DEFAULT_PUSH_PREFERENCES };
@@ -2962,6 +2970,7 @@ function parseNotificationPreferences(raw) {
       practical: practical_oud_papier || practical_containers,
       practical_oud_papier,
       practical_containers,
+      practical_reminder_hour: normalizePracticalReminderHour(parsed.practical_reminder_hour),
     };
   } catch {
     return { ...DEFAULT_PUSH_PREFERENCES };
@@ -3016,6 +3025,9 @@ function mergeNotificationPreferencesPayload(existingRaw, incoming) {
     practical,
     practical_oud_papier,
     practical_containers,
+    practical_reminder_hour: incoming?.practical_reminder_hour !== undefined
+      ? normalizePracticalReminderHour(incoming.practical_reminder_hour)
+      : existing.practical_reminder_hour,
     muted_organization_ids: muted,
   };
 }
@@ -3277,15 +3289,16 @@ app.get('/api/cron/afval-reminders', async (req, res) => {
     const cronSecret = process.env.CRON_SECRET;
     const auth = req.headers.authorization || '';
     const isVercelCron = String(req.headers['x-vercel-cron'] || '') === '1';
+    const isVercelSchedule = String(req.headers['user-agent'] || '').includes('vercel-cron')
+      || !!req.headers['x-vercel-cron-schedule'];
     const authOk = !cronSecret || auth === `Bearer ${cronSecret}`;
-    if (cronSecret && !authOk && !isVercelCron) {
+    if (cronSecret && !authOk && !isVercelCron && !isVercelSchedule) {
       return res.status(401).json({ error: 'Unauthorized' });
     }
     const force = req.query.force === '1';
-    // Dagelijkse Vercel-cron: geen strikt uurvenster (Hobby kan uitlopen; wintertijd verschuift UTC→AMS).
     const result = await runAfvalReminderJob({
       force,
-      fromCron: isVercelCron || authOk,
+      fromCron: isVercelCron || isVercelSchedule || authOk,
     });
     console.log('[afval-reminders]', JSON.stringify(result));
     res.json(result);
@@ -10674,13 +10687,39 @@ async function alreadySentPracticalReminderForTarget(tomorrowStr) {
   }
 }
 
-async function sendPracticalReminderToSubscribers(config) {
+async function userAlreadySentPracticalReminder(userId, tomorrowStr) {
+  try {
+    const result = await executeQuery(
+      `SELECT id, data FROM notification_history
+       WHERE user_id = ?
+       AND notification_type = 'practical'
+       AND sent_at >= DATE_SUB(NOW(), INTERVAL 36 HOUR)
+       ORDER BY id DESC
+       LIMIT 8`,
+      [userId]
+    );
+    for (const row of result.rows || []) {
+      let data = row.data;
+      if (typeof data === 'string') {
+        try { data = JSON.parse(data); } catch { data = null; }
+      }
+      if (data && String(data.target_date || '') === String(tomorrowStr)) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+async function sendPracticalReminderToSubscribers(config, options = {}) {
   const tomorrowStr = amsterdamTomorrowStr();
   const hasOud = isOudPapierOnDate(config, tomorrowStr);
   const container = getContainerOnDate(config, tomorrowStr);
   if (!hasOud && !container) {
     return { success: true, sent: 0 };
   }
+  const hour = options.hour ?? amsterdamHour();
+  const ignoreHour = !!options.ignoreHour;
 
   const weatherFlags = await fetchAfvalWeatherFlagsForDate(tomorrowStr);
   console.log(
@@ -10700,6 +10739,8 @@ async function sendPracticalReminderToSubscribers(config) {
   let sent = 0;
   for (const row of tokenRows) {
     const prefs = parseNotificationPreferences(row.notification_preferences);
+    if (!ignoreHour && prefs.practical_reminder_hour !== hour) continue;
+    if (await userAlreadySentPracticalReminder(row.user_id, tomorrowStr)) continue;
     const parts = [];
     if (hasOud && prefs.practical_oud_papier) parts.push('oud papier');
     if (container && prefs.practical_containers) parts.push(containerLabelNl(container.label));
@@ -10774,18 +10815,19 @@ async function runAfvalReminderJob(options = {}) {
     };
   }
   const sampleNotification = await buildTomorrowAfvalReminder(config);
-  if (!force && (await alreadySentPracticalReminderForTarget(tomorrowStr))) {
+  if (!force && (hour < 17 || hour > 21)) {
     return {
       skipped: true,
-      reason: 'already_sent',
-      title: sampleNotification?.title ?? null,
-      body: sampleNotification?.body ?? null,
+      reason: 'outside_reminder_hours',
       tomorrow: tomorrowStr,
       hour,
       fromCron,
     };
   }
-  const sendResult = await sendPracticalReminderToSubscribers(config);
+  const sendResult = await sendPracticalReminderToSubscribers(config, {
+    hour,
+    ignoreHour: force,
+  });
   return {
     skipped: false,
     title: sampleNotification?.title ?? null,
