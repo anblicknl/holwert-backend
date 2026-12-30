@@ -494,7 +494,14 @@ body {
 }
 .org-logo-mark--sm { width: 32px; height: 32px; }
 .org-logo-mark--lg { width: 64px; height: 64px; box-shadow: 0 0 0 3px var(--org-brand, #0f46ae); }
-.org-logo-mark img { width: 100%; height: 100%; object-fit: contain; display: block; background: #fff; padding: 3px; }
+.org-logo-mark img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center;
+    display: block;
+    padding: 0;
+}
 .org-logo-fallback {
     width: 100%;
     height: 100%;
