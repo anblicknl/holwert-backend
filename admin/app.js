@@ -1376,14 +1376,14 @@ class HolwertAdmin {
             }
         }
         if (totalNewsEl) {
-            totalNewsEl.innerHTML = this.formatCurrentWithTotal(statsData.news, statsData.news_total);
+            totalNewsEl.textContent = String(statsData.news || 0);
         }
         if (totalEventsEl) {
             const upcoming = Number(statsData.events_upcoming);
             const past = Number(statsData.events_past);
             if (Number.isFinite(upcoming) && Number.isFinite(past)) {
                 totalEventsEl.innerHTML =
-                    `${upcoming} <span class="stat-sub" title="Al geweest">(${past} geweest)</span>`;
+                    `${upcoming} <span class="stat-sub" title="Al geweest">(${past})</span>`;
             } else {
                 totalEventsEl.textContent = String(statsData.events || 0);
             }
