@@ -1376,11 +1376,18 @@ class HolwertAdmin {
             }
         }
         if (totalNewsEl) {
-            totalNewsEl.textContent = String(statsData.news || 0);
+            totalNewsEl.innerHTML = this.formatCurrentWithTotal(statsData.news, statsData.news_total);
         }
         if (totalEventsEl) {
-            totalEventsEl.textContent = String(statsData.events || 0);
+            totalEventsEl.innerHTML = this.formatCurrentWithTotal(statsData.events, statsData.events_total);
         }
+    }
+
+    formatCurrentWithTotal(current, total) {
+        const now = Number(current) || 0;
+        const all = Number(total);
+        if (!Number.isFinite(all)) return String(now);
+        return `${now} <span class="stat-sub" title="Totaal sinds de telling, inclusief later verwijderde items">(${all})</span>`;
     }
 
     async loadDashboard() {
@@ -1768,7 +1775,9 @@ class HolwertAdmin {
                 organizations: data.statistics.totalOrganizations,
                 org_dashboard_users: data.statistics.org_dashboard_users,
                 news: data.statistics.totalNews,
+                news_total: data.statistics.news_total,
                 events: data.statistics.totalEvents,
+                events_total: data.statistics.events_total,
             });
         }
 

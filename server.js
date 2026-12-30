@@ -5164,7 +5164,7 @@ async function fetchAdminStatsCounts() {
   `;
   try {
     const result = await executeQuery(baseQuery);
-    return result.rows[0] || {};
+    return attachPublicContentTotals(result.rows[0] || {});
   } catch (err) {
     if (!isMysqlMissingColumnError(err)) throw err;
     const fallback = await executeQuery(`
@@ -5178,8 +5178,23 @@ async function fetchAdminStatsCounts() {
         (SELECT COUNT(*) FROM news) as news_count,
         (SELECT COUNT(*) FROM events) as events_count
     `);
-    return fallback.rows[0] || {};
+    return attachPublicContentTotals(fallback.rows[0] || {});
   }
+}
+
+async function attachPublicContentTotals(row) {
+  const out = { ...(row || {}) };
+  try {
+    await ensurePublicContentTotals();
+    const totals = await executeQuery(
+      'SELECT news_total, events_total FROM public_content_totals WHERE id = 1 LIMIT 1'
+    );
+    out.news_total = totals.rows?.[0]?.news_total;
+    out.events_total = totals.rows?.[0]?.events_total;
+  } catch (error) {
+    console.warn('[admin stats] totalen:', error.message);
+  }
+  return out;
 }
 
 let _publicTotalsReady = false;
@@ -5232,6 +5247,8 @@ function mapAdminStatsRow(row) {
     organizations: parseInt(row.organizations_count, 10) || 0,
     news: parseInt(row.news_count, 10) || 0,
     events: parseInt(row.events_count, 10) || 0,
+    news_total: Math.max(Number(row.news_total) || 0, parseInt(row.news_count, 10) || 0),
+    events_total: Math.max(Number(row.events_total) || 0, parseInt(row.events_count, 10) || 0),
   };
 }
 

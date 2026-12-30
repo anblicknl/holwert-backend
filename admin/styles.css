@@ -939,6 +939,10 @@ body.admin-login-open {
     color: #888;
     vertical-align: middle;
 }
+.stat-content .stat-hint {
+    color: #888;
+    font-weight: 400;
+}
 
 .stat-content p {
     color: #666;
