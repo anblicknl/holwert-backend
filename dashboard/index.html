@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Dashboard - Holwert Dorpsapp</title>
-    <link rel="stylesheet" href="styles.css?v=20261222-agenda-herkenbaar">
+    <link rel="stylesheet" href="styles.css?v=20261230-hulpvraag">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
 </head>
 <body>
@@ -249,6 +249,10 @@
             </div>
             <div class="header-right">
                 <span id="userInfo" class="user-info"></span>
+                <button type="button" id="helpBtn" class="btn btn-secondary" aria-label="Hulpvraag" aria-haspopup="dialog" aria-controls="helpModal">
+                    <i class="fas fa-circle-question" aria-hidden="true"></i>
+                    <span>Hulpvraag</span>
+                </button>
                 <button id="logoutBtn" class="btn btn-secondary"><i class="fas fa-sign-out-alt"></i> Uitloggen</button>
             </div>
         </header>
@@ -345,6 +349,46 @@
                 <div id="profileBlocksList" class="profile-form"></div>
             </section>
         </main>
+    </div>
+
+    <!-- Hulpvraag: handleidingen -->
+    <div id="helpModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="helpModalTitle">
+        <div class="modal-content help-modal">
+            <div class="modal-header">
+                <h3 id="helpModalTitle">Hulpvraag</h3>
+                <button type="button" class="modal-close" id="closeHelpModal" aria-label="Sluiten">&times;</button>
+            </div>
+            <div class="modal-body help-modal-body">
+                <p class="help-modal-lead">Kom je er niet uit in het dashboard? De handleiding legt elk onderdeel stap voor stap uit.</p>
+                <div class="help-link-list">
+                    <a class="help-link-card" href="https://injebroekzak.com/handleiding/dashboard/" target="_blank" rel="noopener noreferrer">
+                        <i class="fas fa-book-open" aria-hidden="true"></i>
+                        <span>
+                            <strong>Handleiding dashboard</strong>
+                            <small>Online lezen, per hoofdstuk</small>
+                        </span>
+                    </a>
+                    <a class="help-link-card" href="https://injebroekzak.com/wp-content/uploads/2026/12/handleiding-dashboard-holwert-dorpsapp.pdf" target="_blank" rel="noopener noreferrer">
+                        <i class="fas fa-file-pdf" aria-hidden="true"></i>
+                        <span>
+                            <strong>Download de PDF</strong>
+                            <small>Handleiding voor organisaties, 20 pagina’s</small>
+                        </span>
+                    </a>
+                    <a class="help-link-card" href="https://injebroekzak.com/handleiding/app/" target="_blank" rel="noopener noreferrer">
+                        <i class="fas fa-mobile-screen" aria-hidden="true"></i>
+                        <span>
+                            <strong>Handleiding voor inwoners</strong>
+                            <small>Als iemand vraagt hoe de app werkt</small>
+                        </span>
+                    </a>
+                </div>
+                <p class="help-modal-contact">
+                    Staat het antwoord er niet in? Mail
+                    <a href="mailto:info@appenvloed.com">info@appenvloed.com</a>.
+                </p>
+            </div>
+        </div>
     </div>
 
     <!-- Voorwaarden voor organisaties -->
@@ -464,7 +508,35 @@
         if (window.location.hash === '#voorwaarden') openOrgTerms();
     })();
     </script>
-    <script src="app.js?v=20261223-website-sync"></script>
+    <script>
+    (function () {
+        var modal = document.getElementById('helpModal');
+        var openBtn = document.getElementById('helpBtn');
+        if (!modal || !openBtn) return;
+
+        function openHelp() {
+            modal.classList.add('show');
+            document.body.style.overflow = 'hidden';
+            document.getElementById('closeHelpModal')?.focus();
+        }
+
+        function closeHelp() {
+            modal.classList.remove('show');
+            document.body.style.overflow = '';
+            openBtn.focus();
+        }
+
+        openBtn.addEventListener('click', openHelp);
+        document.getElementById('closeHelpModal')?.addEventListener('click', closeHelp);
+        modal.addEventListener('click', function (e) {
+            if (e.target === modal) closeHelp();
+        });
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape' && modal.classList.contains('show')) closeHelp();
+        });
+    })();
+    </script>
+    <script src="app.js?v=20261230-hulpvraag"></script>
     <script src="polls.js?v=20261204-polls-cards"></script>
 </body>
 </html>
