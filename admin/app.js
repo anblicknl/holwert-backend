@@ -1383,7 +1383,7 @@ class HolwertAdmin {
             const past = Number(statsData.events_past);
             if (Number.isFinite(upcoming) && Number.isFinite(past)) {
                 totalEventsEl.innerHTML =
-                    `${upcoming} <span class="stat-sub" title="Al geweest">(${past})</span>`;
+                    `${upcoming} <span class="stat-sub" title="Aantal dat al geweest is">(${past})</span>`;
             } else {
                 totalEventsEl.textContent = String(statsData.events || 0);
             }

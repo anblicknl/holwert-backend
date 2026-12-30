@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Holwert Dorpsapp - Admin Panel</title>
-    <link rel="stylesheet" href="styles.css?v=20261230-agenda-kort">
+    <link rel="stylesheet" href="styles.css?v=20261230-agenda-regel">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
 </head>
 <body class="admin-login-open">
@@ -193,13 +193,13 @@
                             <p>Nieuwsartikelen</p>
                         </div>
                     </div>
-                    <div class="stat-card">
+                    <div class="stat-card stat-card--events">
                         <div class="stat-icon">
                             <i class="fas fa-calendar"></i>
                         </div>
                         <div class="stat-content">
                             <h3 id="totalEvents">-</h3>
-                            <p>Evenementen</p>
+                            <p>Evenementen <span class="stat-hint">(= geweest)</span></p>
                         </div>
                     </div>
                 </div>
@@ -758,7 +758,7 @@
     </script>
     <!-- Cache-busting query parameter zodat nieuwe app.js altijd wordt opgehaald -->
     <script src="profile-blocks-ui.js?v=20261218-holidays"></script>
-    <script src="app.js?v=20261230-agenda-kort"></script>
+    <script src="app.js?v=20261230-agenda-regel"></script>
     <script src="polls.js?v=20261204-polls-cards"></script>
 </body>
 </html>
