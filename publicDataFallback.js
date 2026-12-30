@@ -52,6 +52,39 @@ const TENANT_ID = String(
 const FORCE_FALLBACK =
   process.env.FORCE_PUBLIC_FALLBACK === '1' || process.env.FORCE_PUBLIC_FALLBACK === 'true';
 
+/** Korte store-timeout: een dode fallback-host mag live antwoorden niet ophouden. */
+const STORE_IO_TIMEOUT_MS = 2000;
+const STORE_DOWN_COOLDOWN_MS = 2 * 60 * 1000;
+const SNAPSHOT_SAVE_BUDGET_MS = 1200;
+let storeDownUntil = 0;
+
+function storeCircuitOpen() {
+  return Date.now() < storeDownUntil;
+}
+
+function noteStoreSuccess() {
+  storeDownUntil = 0;
+}
+
+function noteStoreFailure(err) {
+  const code = err && err.code;
+  const msg = String(err && err.message ? err.message : err || '');
+  if (
+    code === 'ECONNABORTED' ||
+    code === 'ETIMEDOUT' ||
+    code === 'ECONNREFUSED' ||
+    code === 'ENOTFOUND' ||
+    code === 'EAI_AGAIN' ||
+    code === 'ECONNRESET' ||
+    /timeout/i.test(msg)
+  ) {
+    storeDownUntil = Date.now() + STORE_DOWN_COOLDOWN_MS;
+    console.warn(
+      `[public-fallback] store onbereikbaar, sla fallback-host over tot ${new Date(storeDownUntil).toISOString()}`
+    );
+  }
+}
+
 /** @type {Map<string, number>} */
 const lastWriteAttempt = new Map();
 /** @type {Map<string, string>} key -> content hash of last successful save */
@@ -488,6 +521,9 @@ async function saveSnapshotIfDue(key, kind, payload) {
   if (!storeConfigured()) {
     return { ok: false, reason: 'no_store_config' };
   }
+  if (storeCircuitOpen()) {
+    return { ok: false, reason: 'store_unreachable' };
+  }
   if (!isWorthSaving(kind, payload)) {
     console.log(
       `[public-fallback] snapshot NIET opgeslagen key=${key} reason=not_worth_saving kind=${kind}`
@@ -514,6 +550,9 @@ async function saveSnapshotIfDue(key, kind, payload) {
   const now = Date.now();
   const sourceHash = contentHash(sanitized);
   const existing = await loadSnapshot(key);
+  if (storeCircuitOpen()) {
+    return { ok: false, reason: 'store_unreachable' };
+  }
   const sameContent = existing?.sourceHash === sourceHash;
   // Kijk naar de opgeslagen snapshot: live VDX-payload heeft altijd VDX-URL's.
   const mediaPending = sameContent
@@ -576,11 +615,12 @@ async function saveSnapshotIfDue(key, kind, payload) {
           'Content-Type': 'application/json',
           'X-Fallback-Secret': storeSecret(),
         },
-        timeout: 45000,
+        timeout: 8000,
         validateStatus: () => true,
       }
     );
     if (res.status >= 200 && res.status < 300 && res.data?.ok === true) {
+      noteStoreSuccess();
       lastSavedHash.set(key, sourceHash);
       console.log(
         `[public-fallback] snapshot OPGESLAGEN host=frl key=${key} tenant=${TENANT_ID} at=${lastUpdated} hash=${hash}`
@@ -594,6 +634,7 @@ async function saveSnapshotIfDue(key, kind, payload) {
     );
     return { ok: false, reason: res.data?.error || `http_${res.status}` };
   } catch (e) {
+    noteStoreFailure(e);
     console.error(`[public-fallback] snapshot save mislukt key=${key}:`, e.message);
     return { ok: false, reason: e.message };
   }
@@ -605,19 +646,24 @@ async function saveSnapshotIfDue(key, kind, payload) {
 async function loadSnapshot(key) {
   const url = publicJsonUrl(key);
   if (!url) return null;
+  if (storeCircuitOpen()) return null;
   try {
     const res = await axios.get(url, {
-      timeout: 8000,
+      timeout: STORE_IO_TIMEOUT_MS,
       responseType: 'text',
       transformResponse: [(d) => d],
       validateStatus: () => true,
       headers: { Accept: 'application/json' },
     });
-    if (res.status === 404) return null;
+    if (res.status === 404) {
+      noteStoreSuccess();
+      return null;
+    }
     if (res.status < 200 || res.status >= 300) {
       console.warn(`[public-fallback] snapshot fetch HTTP ${res.status} key=${key}`);
       return null;
     }
+    noteStoreSuccess();
     const parsed = parseEnvelope(typeof res.data === 'string' ? res.data : String(res.data));
     if (!parsed) {
       console.warn(`[public-fallback] snapshot ongeldig key=${key}`);
@@ -625,6 +671,7 @@ async function loadSnapshot(key) {
     }
     return parsed;
   } catch (e) {
+    noteStoreFailure(e);
     console.warn(`[public-fallback] snapshot load fail key=${key}:`, e.message);
     return null;
   }
@@ -666,6 +713,7 @@ async function loadUsageLog() {
 
 async function flushUsageLog() {
   if (!storeConfigured() || pendingUsageEvents.length === 0) return;
+  if (storeCircuitOpen()) return;
   const batch = pendingUsageEvents.splice(0, pendingUsageEvents.length);
   lastUsageFlushAt = Date.now();
   try {
@@ -819,7 +867,7 @@ async function sendPublicOrFallback(res, opts) {
 
     // Op Vercel: await vóór res.json, anders wordt de write afgekapt
     try {
-      await saveSnapshotIfDue(key, kind, payload);
+      await withTimeout(saveSnapshotIfDue(key, kind, payload), SNAPSHOT_SAVE_BUDGET_MS);
     } catch (e) {
       console.warn('[public-fallback] save:', e && e.message ? e.message : e);
     }
@@ -1018,21 +1066,26 @@ async function getStatusSummary() {
     'afvalkalender',
     'dorpsomroeper',
   ];
-  for (const key of probeKeys) {
-    try {
-      const snap = await loadSnapshot(key);
-      if (snap) {
-        base.snapshots.push({
-          key,
-          lastUpdated: snap.lastUpdated,
-          age: ageLabel(snap.lastUpdated),
-          hash: snap.hash,
-        });
-      }
-    } catch {
-      /* skip */
-    }
+  if (!storeCircuitOpen()) {
+    const found = await Promise.all(
+      probeKeys.map(async (key) => {
+        try {
+          const snap = await loadSnapshot(key);
+          if (!snap) return null;
+          return {
+            key,
+            lastUpdated: snap.lastUpdated,
+            age: ageLabel(snap.lastUpdated),
+            hash: snap.hash,
+          };
+        } catch {
+          return null;
+        }
+      })
+    );
+    base.snapshots = found.filter(Boolean);
   }
+  base.storeReachable = !storeCircuitOpen();
   return base;
 }
 
