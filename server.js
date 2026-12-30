@@ -5160,7 +5160,9 @@ async function fetchAdminStatsCounts() {
           AND (relationship_with_holwert IS NULL OR TRIM(relationship_with_holwert) = '')) as org_dashboard_users_count,
       (SELECT COUNT(*) FROM organizations) as organizations_count,
       (SELECT COUNT(*) FROM news) as news_count,
-      (SELECT COUNT(*) FROM events) as events_count
+      (SELECT COUNT(*) FROM events) as events_count,
+      (SELECT COUNT(*) FROM events WHERE GREATEST(event_date, COALESCE(event_end_date, event_date)) < CURDATE()) as events_past_count,
+      (SELECT COUNT(*) FROM events WHERE GREATEST(event_date, COALESCE(event_end_date, event_date)) >= CURDATE()) as events_upcoming_count
   `;
   try {
     const result = await executeQuery(baseQuery);
@@ -5176,7 +5178,9 @@ async function fetchAdminStatsCounts() {
             AND LOWER(TRIM(COALESCE(role, ''))) = 'user') as org_dashboard_users_count,
         (SELECT COUNT(*) FROM organizations) as organizations_count,
         (SELECT COUNT(*) FROM news) as news_count,
-        (SELECT COUNT(*) FROM events) as events_count
+        (SELECT COUNT(*) FROM events) as events_count,
+        (SELECT COUNT(*) FROM events WHERE GREATEST(event_date, COALESCE(event_end_date, event_date)) < CURDATE()) as events_past_count,
+        (SELECT COUNT(*) FROM events WHERE GREATEST(event_date, COALESCE(event_end_date, event_date)) >= CURDATE()) as events_upcoming_count
     `);
     return attachPublicContentTotals(fallback.rows[0] || {});
   }
@@ -5249,6 +5253,8 @@ function mapAdminStatsRow(row) {
     events: parseInt(row.events_count, 10) || 0,
     news_total: Math.max(Number(row.news_total) || 0, parseInt(row.news_count, 10) || 0),
     events_total: Math.max(Number(row.events_total) || 0, parseInt(row.events_count, 10) || 0),
+    events_past: parseInt(row.events_past_count, 10) || 0,
+    events_upcoming: parseInt(row.events_upcoming_count, 10) || 0,
   };
 }
 

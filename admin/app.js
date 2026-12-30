@@ -1379,7 +1379,14 @@ class HolwertAdmin {
             totalNewsEl.innerHTML = this.formatCurrentWithTotal(statsData.news, statsData.news_total);
         }
         if (totalEventsEl) {
-            totalEventsEl.innerHTML = this.formatCurrentWithTotal(statsData.events, statsData.events_total);
+            const upcoming = Number(statsData.events_upcoming);
+            const past = Number(statsData.events_past);
+            if (Number.isFinite(upcoming) && Number.isFinite(past)) {
+                totalEventsEl.innerHTML =
+                    `${upcoming} <span class="stat-sub" title="Al geweest">(${past} geweest)</span>`;
+            } else {
+                totalEventsEl.textContent = String(statsData.events || 0);
+            }
         }
     }
 
@@ -1778,6 +1785,8 @@ class HolwertAdmin {
                 news_total: data.statistics.news_total,
                 events: data.statistics.totalEvents,
                 events_total: data.statistics.events_total,
+                events_past: data.statistics.events_past,
+                events_upcoming: data.statistics.events_upcoming,
             });
         }
 
