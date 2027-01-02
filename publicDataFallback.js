@@ -894,7 +894,7 @@ async function sendPublicOrFallback(res, opts) {
       } catch {
         /* ignore */
       }
-      if (cacheControl) res.set('Cache-Control', 'public, max-age=60');
+      if (cacheControl) res.set('Cache-Control', cacheControl);
       return res.json(
         attachMeta(snap.data, { fallback: true, lastUpdated: snap.lastUpdated })
       );
