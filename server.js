@@ -10316,7 +10316,7 @@ app.get('/api/app/practical-info', async (req, res) => {
   await publicFallback.sendPublicOrFallback(res, {
     key: 'practical-info',
     kind: 'practical-info',
-    cacheControl: 'no-store',
+    cacheControl: 'public, max-age=60',
     failBody: { items: [], error: 'Service temporarily unavailable' },
     live: async () => {
       const result = await executeQuery(
