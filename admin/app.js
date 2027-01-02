@@ -7225,7 +7225,8 @@ class HolwertAdmin {
                         </div>
                         <div class="form-group">
                             <label for="practicalDescription">Beschrijving / extra tekst</label>
-                            <textarea id="practicalDescription" rows="3" placeholder="Korte omschrijving van deze tegel...">${(item?.content || '').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</textarea>
+                            <textarea id="practicalDescription" rows="6" placeholder="Korte omschrijving van deze tegel...">${(item?.content || '').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</textarea>
+                            <span class="form-hint">Eenvoudige HTML mag, bijvoorbeeld &lt;i&gt;cursief&lt;/i&gt;, &lt;b&gt;vet&lt;/b&gt; en &lt;br&gt; voor een nieuwe regel. Regeleinden in dit vak blijven ook staan.</span>
                         </div>
                         <div class="form-group">
                             <label for="practicalSortOrder">Volgorde</label>
